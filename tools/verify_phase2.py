@@ -1,11 +1,18 @@
 #!/usr/bin/env python3
-"""MoreFun Phase 2 (viBay, VISE 0.8.0 Luau phone app) verifier.
+"""viBay (MoreFun Phase 2) verifier.
 
-Runs entirely offline. Validates:
-  * Luau scripts (entry, store, economy, UI, config)
-  * viBay catalog and in-game screenshots / icon build assets
-  * pure VISE Luau architecture: VISE::_CREATE_VEHICLE + phone app hooks + in-game UI canvas
-  * optional live verification via --runner <path> (reads bin/vise.log + storage)
+Runs entirely offline with the Python standard library. Validates:
+  * Luau scripts (entry, catalog, store, economy, UI, config/native/probe)
+  * viBay internet catalog counts (12 merchants / 331 products) in draft JSON,
+    generated Luau catalog and native UI TSV
+  * generated previews, vehicle screenshots, phone icon
+  * store invariants (vehicles, weapons/ammo, armor, properties ledger, airport)
+  * PhoneKit native plugin sources (DX12 phone render target, D2D/DWrite UI,
+    headless/no Win32 window/no WebView) and vendored VISE MIT header
+  * event names shared between Luau and PhoneKit
+  * installer behavior, .gitignore hygiene, public docs/license, CI/release
+  * no local machine paths or private save ids in public text files
+  * optional live runner log checks via --runner <path>
 
 Usage:
   python tools/verify_phase2.py
@@ -15,6 +22,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import collections
 import json
 import re
 import sys
@@ -45,31 +53,11 @@ def read_text(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="replace")
 
 
-def parse_config_catalog(text: str) -> list[dict]:
-    pat = re.compile(
-        r'\{\s*id\s*=\s*"([^"]+)",\s*name\s*=\s*"([^"]+)",\s*brand\s*=\s*"([^"]+)",'
-        r'\s*category\s*=\s*"([^"]+)",\s*model\s*=\s*"([^"]+)",\s*hash\s*=\s*"([^"]+)",'
-        r'\s*price\s*=\s*(\d+),\s*shot\s*=\s*"([^"]+)"\s*\}'
-    )
-    out = []
-    for m in pat.finditer(text):
-        out.append(
-            {
-                "id": m.group(1),
-                "name": m.group(2),
-                "brand": m.group(3),
-                "category": m.group(4),
-                "model": m.group(5),
-                "hash": m.group(6),
-                "price": int(m.group(7)),
-                "shot": m.group(8),
-            }
-        )
-    return out
-
-
 def png_info(path: Path) -> tuple[bool, int, int]:
-    data = path.read_bytes()
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return False, 0, 0
     if len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n":
         return False, 0, 0
     w = int.from_bytes(data[16:20], "big")
@@ -77,68 +65,275 @@ def png_info(path: Path) -> tuple[bool, int, int]:
     return True, w, h
 
 
-def verify_static(c: Checker) -> None:
-    script_files = [
-        ROOT / "scripts/morefun.luau",
-        ROOT / "scripts/lib/mf_config.luau",
-        ROOT / "scripts/lib/mf_native.luau",
-        ROOT / "scripts/lib/mf_probe.luau",
-        ROOT / "scripts/lib/mf_economy.luau",
-        ROOT / "scripts/lib/mf_store.luau",
-        ROOT / "scripts/lib/mf_ui.luau",
-    ]
-    for p in script_files:
-        c.check(p.is_file() and p.stat().st_size > 0, f"file exists: {p.relative_to(ROOT)}")
+def parse_tsv(path: Path) -> collections.Counter[str]:
+    counts: collections.Counter[str] = collections.Counter()
+    for line in read_text(path).splitlines():
+        if not line or line.startswith("#"):
+            continue
+        counts[line.split("\t", 1)[0]] += 1
+    return counts
 
-    overlay_catalog = ROOT / "viBay/catalog.json"
-    c.check(overlay_catalog.is_file(), "catalog build asset exists: viBay/catalog.json")
-    c.check((ROOT / "viBay/icon.png").is_file(), "phone app icon exists: viBay/icon.png")
+
+def walk_public_text_files() -> list[Path]:
+    """Non-binary, non-ignored files that are part of the public repo surface."""
+    skip_dirs = {
+        ".git",
+        "__pycache__",
+        ".venv",
+        "saves",
+        "data",
+        "data-mf-postgame",
+        "mcp",
+        "tmp",
+        "temp",
+    }
+    skip_exact = {
+        "AGENTS.md",
+        "AGENT.md",
+        "TODO.md",
+        "rev_report.md",
+        "opencode.json",
+        "docs/SAVE_PROFILE.md",
+        "tools/verify_phase1.py",
+    }
+    skip_prefixes = (
+        "mcp/",
+        "native/phonekit/build/",
+        "native/phonekit/target/",
+        "native/phonekit/slotcheck",
+        "native/phonekit/morefun_test.",
+    )
+    binary_exts = {
+        ".png", ".jpg", ".jpeg", ".gif", ".ico", ".asi", ".exe", ".dll",
+        ".pdb", ".obj", ".lib", ".exp", ".ilk", ".zip", ".7z", ".pak",
+        ".rpf", ".ttpf", ".dds", ".log", ".tmp", ".dmp", ".pyc", ".pyo",
+    }
+    out: list[Path] = []
+    for p in ROOT.rglob("*"):
+        if not p.is_file():
+            continue
+        rel = p.relative_to(ROOT).as_posix()
+        parts = rel.split("/")
+        if any(part in skip_dirs or part.startswith("cache") for part in parts[:-1]):
+            continue
+        if parts[-1] in skip_dirs:
+            continue
+        if rel in skip_exact or rel.startswith(skip_prefixes):
+            continue
+        if p.suffix.lower() in binary_exts:
+            continue
+        out.append(p)
+    return sorted(out)
+
+
+def check_local_paths(c: Checker) -> None:
+    # Build the patterns from pieces so this file does not contain the raw paths.
+    bs = chr(92)
+    forbidden = [
+        ("local dev path", re.compile(re.escape("C:" + bs + "MF-Dev"), re.IGNORECASE)),
+        ("local torrent path", re.compile(re.escape("D:" + bs + "BitTorrent"), re.IGNORECASE)),
+        ("local user profile path", re.compile(re.escape("C:" + bs + "Users" + bs + "Lamio"), re.IGNORECASE)),
+        ("private save id", re.compile(re.escape("795298" + "7A"), re.IGNORECASE)),
+    ]
+    files = walk_public_text_files()
+    for label, pat in forbidden:
+        hits: list[str] = []
+        for p in files:
+            try:
+                txt = read_text(p)
+            except OSError:
+                continue
+            for lineno, line in enumerate(txt.splitlines(), 1):
+                if pat.search(line):
+                    hits.append(f"{p.relative_to(ROOT).as_posix()}:{lineno}")
+                    if len(hits) >= 5:
+                        break
+            if len(hits) >= 5:
+                break
+        c.check(not hits, f"public files contain no {label}", ", ".join(hits))
+
+
+def verify_static(c: Checker) -> None:
+    # --- Scripts / docs / assets exist -------------------------------------
+    script_files = [
+        "scripts/morefun.luau",
+        "scripts/lib/mf_config.luau",
+        "scripts/lib/mf_native.luau",
+        "scripts/lib/mf_probe.luau",
+        "scripts/lib/mf_economy.luau",
+        "scripts/lib/mf_catalog.luau",
+        "scripts/lib/mf_store.luau",
+        "scripts/lib/mf_ui.luau",
+    ]
+    for rel in script_files:
+        p = ROOT / rel
+        c.check(p.is_file() and p.stat().st_size > 0, f"file exists: {rel}")
+
+    for rel in [
+        "viBay/internet_catalog_draft.json",
+        "viBay/catalog.json",
+        "viBay/ui_catalog.tsv",
+        "scripts/vibay/ui_catalog.tsv",
+        "viBay/icon.png",
+        "tools/install_morefun.ps1",
+        "tools/build_catalog_luau.py",
+        "docs/CATALOG_PLAN.md",
+        "docs/PHONE_NATIVE_RENDER_NOTES.md",
+        "docs/PHASE2_VIBAY.md",
+        "docs/PUBLIC_ARCHITECTURE.md",
+        "LICENSE",
+        "README.md",
+    ]:
+        p = ROOT / rel
+        c.check(p.is_file() and p.stat().st_size > 0, f"file exists: {rel}")
+
     c.check(not (ROOT / "viBay/viBay.exe").exists(), "no external viBay.exe in repo")
     c.check(not (ROOT / "viBay/viBay.cs").exists(), "no external C# overlay in repo")
-    c.check(not (ROOT / "native/morefun_plugin/morefun.asi").exists(), "no custom .asi plugin needed")
-    c.check((ROOT / "tools/install_morefun.ps1").is_file(), "installer exists: tools/install_morefun.ps1")
+    c.check(not (ROOT / "native/morefun_plugin").exists(), "rejected morefun_plugin overlay removed")
 
-    # --- Config / catalog ---------------------------------------------------
-    cfg_text = read_text(ROOT / "scripts/lib/mf_config.luau")
-    cfg_vehicles = parse_config_catalog(cfg_text)
-    c.check(len(cfg_vehicles) == 18, "mf_config.luau defines 18 catalog vehicles", f"got {len(cfg_vehicles)}")
-
+    # --- Catalog counts / invariants ---------------------------------------
+    catalog_path = ROOT / "viBay/internet_catalog_draft.json"
+    catalog: dict | None = None
     try:
-        catalog = json.loads(read_text(overlay_catalog))
-        cat_vehicles = catalog.get("vehicles", [])
+        catalog = json.loads(read_text(catalog_path))
+        c.check(isinstance(catalog, dict), "internet_catalog_draft.json is a JSON object")
     except Exception as e:  # noqa: BLE001
-        cat_vehicles = []
-        c.check(False, "viBay/catalog.json is valid JSON", str(e))
-    c.check(cfg_vehicles == cat_vehicles, "catalog.json matches mf_config.luau catalog")
+        c.check(False, "internet_catalog_draft.json is valid JSON", str(e))
 
-    ids = [v["id"] for v in cfg_vehicles]
-    c.check(len(set(ids)) == len(ids), "catalog vehicle ids are unique")
-    c.check(all(re.fullmatch(r"0x[0-9A-Fa-f]{16}", v["hash"]) for v in cfg_vehicles), "catalog hashes are 64-bit hex")
-    c.check(all(v["price"] > 0 for v in cfg_vehicles), "catalog prices are positive")
-    c.check(all(v["category"] in ("car", "bike", "sea", "air") for v in cfg_vehicles), "catalog categories valid")
-    c.check(sorted({v["category"] for v in cfg_vehicles}) == ["air", "bike", "car", "sea"], "catalog covers car/bike/sea/air")
-    c.check(all(v["price"] >= 5000 for v in cfg_vehicles), "catalog prices start at GTA-scale ($5,000+)")
-    c.check(any(v["price"] >= 1_000_000 for v in cfg_vehicles), "catalog includes seven-figure high-end vehicles")
+    product_lists: dict[str, list] = {}
+    merchant_ids: list[str] = []
+    if isinstance(catalog, dict):
+        merchants = catalog.get("merchants", [])
+        products = catalog.get("products", {})
+        c.check(isinstance(merchants, list), "catalog merchants is a list")
+        c.check(isinstance(products, dict), "catalog products is a mapping")
+        if isinstance(merchants, list):
+            merchant_ids = [m.get("id", "") for m in merchants if isinstance(m, dict)]
+            c.check(len(merchants) == 12, "catalog has 12 merchants", f"got {len(merchants)}")
+            c.check(len(set(merchant_ids)) == len(merchant_ids), "merchant ids are unique")
+            c.check(sum(m.get("product_count", 0) for m in merchants if isinstance(m, dict)) == 331,
+                    "merchant product_count totals 331")
+        if isinstance(products, dict):
+            for kind in ("vehicles", "weapons", "armor", "properties"):
+                lst = products.get(kind, [])
+                c.check(isinstance(lst, list), f"catalog products.{kind} is a list")
+                product_lists[kind] = lst if isinstance(lst, list) else []
+            veh = product_lists["vehicles"]
+            wpn = product_lists["weapons"]
+            arm = product_lists["armor"]
+            prop = product_lists["properties"]
+            c.check(len(veh) == 213, "catalog has 213 vehicles", f"got {len(veh)}")
+            c.check(len(wpn) == 78, "catalog has 78 weapons", f"got {len(wpn)}")
+            c.check(len(arm) == 1, "catalog has 1 armor service", f"got {len(arm)}")
+            c.check(len(prop) == 39, "catalog has 39 properties", f"got {len(prop)}")
+            c.check(len(veh) + len(wpn) + len(arm) + len(prop) == 331,
+                    "catalog totals 331 products")
+            all_products = [p for lst in product_lists.values() for p in lst if isinstance(p, dict)]
+            pids = [p.get("id", "") for p in all_products]
+            c.check(len(set(pids)) == len(pids), "product ids are unique across catalog")
+            c.check(all(p.get("merchant") in set(merchant_ids) for p in all_products),
+                    "all products reference a known merchant")
+            c.check(all(isinstance(p.get("price"), (int, float)) and p["price"] > 0 for p in all_products),
+                    "all product prices are positive")
+            mansion_terms = ("mansion",)
+            c.check(not any(
+                any(term in str(p.get("name", "")).lower() or term in str(p.get("category", "")).lower()
+                    for term in mansion_terms)
+                for p in all_products
+            ), "mansions are excluded from products")
+            c.check(not any("mansion" in str(m.get("name", "")).lower() for m in merchants if isinstance(m, dict)),
+                    "mansions are excluded from merchants")
+            c.check(arm and arm[0].get("consumable") is True, "armor entry is a consumable refill")
+            c.check(all(re.fullmatch(r"0x[0-9A-Fa-f]{16}", str(p.get("hash", ""))) for p in veh),
+                    "vehicle catalog hashes are 64-bit hex")
+            airgator = next((p for p in veh if p.get("id") == "airgator"), None)
+            c.check(airgator is not None and airgator.get("is_aircraft") is False
+                    and airgator.get("body_class") != "air",
+                    "airgator is classified as watercraft, not aircraft")
+            c.check(any(p.get("is_aircraft") is True for p in veh),
+                    "catalog marks real aircraft with is_aircraft")
+            c.check(any(p.get("ammo_pack") for p in wpn), "weapon catalog includes ammo packs")
+            c.check(all(p.get("implementation") == "mod_ledger" for p in prop),
+                    "properties use the mod-side ownership ledger")
 
-    # --- Screenshots --------------------------------------------------------
+    # --- Generated Luau catalog / TSV --------------------------------------
+    luau_catalog = read_text(ROOT / "scripts/lib/mf_catalog.luau")
+    for kind, expected in [("vehicle", 213), ("weapon", 78), ("armor", 1), ("property", 39)]:
+        n = luau_catalog.count(f'kind = "{kind}"')
+        c.check(n == expected, f"mf_catalog.luau has {expected} {kind} entries", f"got {n}")
+    c.check("merchant_order" in luau_catalog and "products_by_merchant" in luau_catalog,
+            "mf_catalog.luau exposes merchant_order and products_by_merchant")
+    if merchant_ids:
+        missing = [mid for mid in merchant_ids if f'"{mid}"' not in luau_catalog]
+        c.check(not missing, "mf_catalog.luau contains every merchant id", ", ".join(missing[:5]))
+
+    tsv_path = ROOT / "viBay/ui_catalog.tsv"
+    tsv_counts = parse_tsv(tsv_path)
+    expected_tsv = {"M": 12, "V": 213, "W": 78, "A": 1, "P": 39}
+    for rec, expected in expected_tsv.items():
+        c.check(tsv_counts.get(rec, 0) == expected,
+                f"ui_catalog.tsv has {expected} {rec} records", f"got {tsv_counts.get(rec, 0)}")
+    c.check("AUTO-GENERATED by tools/build_catalog_luau.py" in read_text(tsv_path),
+            "ui_catalog.tsv carries generated banner")
+    copy_path = ROOT / "scripts/vibay/ui_catalog.tsv"
+    c.check(copy_path.is_file() and read_text(copy_path) == read_text(tsv_path),
+            "scripts/vibay/ui_catalog.tsv mirrors viBay/ui_catalog.tsv")
+
+    # --- Screenshots / icon / previews -------------------------------------
     shot_dir = ROOT / "viBay/screenshots"
-    shots_ok = True
-    for v in cfg_vehicles:
-        p = shot_dir / v["shot"]
-        ok = p.is_file()
-        if ok:
-            valid, w, h = png_info(p)
-            ok = valid and w >= 600 and h >= 400
-            if not ok:
-                shots_ok = False
-                c.check(False, f"valid in-game screenshot: {v['shot']}", f"png={valid} {w}x{h}")
-        else:
+    shot_products = [p for p in product_lists.get("vehicles", [])
+                     if isinstance(p, dict) and p.get("shot")]
+    c.check(len(shot_products) == 18, "18 live-tested vehicle screenshots are referenced",
+            f"got {len(shot_products)}")
+    shots_ok = len(shot_products) == 18
+    for p in shot_products:
+        name = Path(str(p.get("shot", ""))).name
+        sp = shot_dir / name
+        ok, w, h = png_info(sp)
+        if not (ok and w >= 600 and h >= 400):
             shots_ok = False
-            c.check(False, f"in-game screenshot exists: {v['shot']}")
+            c.check(False, f"valid in-game screenshot: {name}", f"png={ok} {w}x{h}")
     if shots_ok:
-        c.check(True, f"all {len(cfg_vehicles)} in-game vehicle screenshots exist and are valid PNGs")
+        c.check(True, "all 18 in-game vehicle screenshots exist and are valid PNGs")
+
     ok_icon, iw, ih = png_info(ROOT / "viBay/icon.png")
     c.check(ok_icon and iw >= 64 and ih >= 64, "viBay/icon.png is a valid PNG")
+
+    expected_previews = [
+        "01_home_512x512.png",
+        "01_home_576x1024.png",
+        "02_merchant_frank_auto_512x512.png",
+        "02_merchant_frank_auto_576x1024.png",
+        "03_detail_futo_512x512.png",
+        "03_detail_futo_576x1024.png",
+        "04_confirm_futo_512x512.png",
+        "04_confirm_futo_576x1024.png",
+        "05_ammu_nation_512x512.png",
+        "05_ammu_nation_576x1024.png",
+        "06_owned_576x1024.png",
+        "07_search_ammu_576x1024.png",
+        "08_detail_weapon_ammo_576x1024.png",
+        "09_detail_property_576x1024.png",
+        "10_detail_futo_owned_576x1024.png",
+    ]
+    preview_dir = ROOT / "docs/previews"
+    preview_ok = True
+    counts_by_size: collections.Counter[str] = collections.Counter()
+    for name in expected_previews:
+        p = preview_dir / name
+        ok, w, h = png_info(p)
+        m = re.search(r"_(\d+)x(\d+)\.png$", name)
+        exp_w, exp_h = (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+        if not ok or w != exp_w or h != exp_h:
+            preview_ok = False
+            c.check(False, f"valid UI preview: docs/previews/{name}", f"png={ok} {w}x{h}")
+        else:
+            counts_by_size[f"{w}x{h}"] += 1
+    if preview_ok:
+        c.check(True, f"all {len(expected_previews)} UI preview PNGs exist with expected dimensions")
+    c.check(counts_by_size.get("512x512", 0) >= 5 and counts_by_size.get("576x1024", 0) >= 10,
+            "UI previews cover 512x512 phone RT and 576x1024 portrait",
+            f"got {dict(counts_by_size)}")
 
     # --- Economy / store invariants ----------------------------------------
     econ = read_text(ROOT / "scripts/lib/mf_economy.luau")
@@ -149,15 +344,27 @@ def verify_static(c: Checker) -> None:
         ("P + 0x180", "in-buffer fake descriptor (no hardcoded heap address)"),
     ]:
         c.check(token in econ, f"mf_economy: {label}")
-    c.check("0x13129AD530" not in econ and "0x130FDAD530" not in econ, "mf_economy has no hardcoded descriptor heap address")
+    c.check("0x13129AD530" not in econ and "0x130FDAD530" not in econ,
+            "mf_economy has no hardcoded descriptor heap address")
 
     store = read_text(ROOT / "scripts/lib/mf_store.luau")
     for token, label in [
         ("VISE::_CREATE_VEHICLE", "VISE 0.8.0 built-in vehicle spawner"),
         ("STREAMING::REQUEST_MODEL", "model preload before spawn"),
         ("STREAMING::HAS_MODEL_LOADED", "model load wait"),
-        ("VISE::_CREATE_VEHICLE", "VISE vehicle create queue call"),
         ("IS_PED_RUNNING_MOBILE_PHONE_TASK", "phone-open detection"),
+        ("VISE::_GIVE_ITEM_TO_PED", "VISE weapon grant"),
+        ("WEAPON::HAS_PED_GOT_WEAPON", "weapon ownership check"),
+        ("WEAPON::SET_PED_AMMO_BY_TYPE", "ammo refill/grant"),
+        ("PED::_GET_PED_TOTAL_ARMOUR", "armor total check"),
+        ("PED::_GET_PED_MAX_ARMOUR_ON_BODY_PART", "per-zone armor max"),
+        ("PED::_FORCE_SET_PED_ARMOUR_ON_BODY_PART", "6-zone armor refill"),
+        ("vise.gameui.save_get", "ledger load"),
+        ("vise.gameui.save_set", "ledger save"),
+        ('kind == "vehicle"', "vehicle purchases"),
+        ('kind == "weapon"', "weapon/ammo purchases"),
+        ('kind == "armor"', "armor purchases"),
+        ('kind == "property"', "property purchases"),
         ("SET_VEHICLE_IS_STOLEN", "stolen flag clear"),
         ("SET_VEHICLE_HAS_BEEN_OWNED_BY_PLAYER", "owned-by-player flag"),
         ("SET_VEHICLE_INFLUENCES_WANTED_LEVEL", "wanted influence suppress"),
@@ -165,78 +372,314 @@ def verify_static(c: Checker) -> None:
         ("owned_handles", "owned vehicle registry"),
         ("claims", "deferred aircraft ownership claim"),
         ("LAW::_DISABLE_INCIDENTS_THIS_FRAME", "airport restricted-area incident suppression"),
+        ('body_class == "air"', "airport override uses body_class (airgator is watercraft)"),
+        ("is_aircraft == true", "airport override uses is_aircraft flag"),
         ("[AIRPORT] owned aircraft access active", "airport access logging"),
-        ('info.category == "air"', "airport override only for aircraft"),
         ("verify_delay_s", "post-spend balance verification"),
+        ('emit_event("vibay:state"', "emits vibay:state"),
+        ('emit_event("vibay:wallet"', "emits vibay:wallet"),
+        ('emit_event("vibay:owned"', "emits vibay:owned"),
+        ('emit_event("vibay:txn"', "emits vibay:txn"),
+        ('subscribe_event("vibay:buy"', "handles vibay:buy"),
+        ("MFStore.queue_purchase", "purchase request queue API"),
+        ("MFStore.get_view", "read-only view API"),
     ]:
         c.check(token in store, f"mf_store: {label}")
-    c.check("spawn_req" not in store and "custom_menu_cmd" not in store, "mf_store uses in-memory store, no plugin IPC files")
+    c.check("spawn_req" not in store and "custom_menu_cmd" not in store,
+            "mf_store uses in-memory state, no plugin IPC files")
 
     ui = read_text(ROOT / "scripts/lib/mf_ui.luau")
     for token, label in [
-        ("vise.gameui.phone.app_add", "native phone home tile registration"),
+        ("phone.app_add", "native phone home tile registration"),
         ("phone.app_poll", "native phone launch polling"),
         ("phone.is_open", "phone open state hook"),
         ("phone.overlay_set", "phone overlay occupancy"),
-        ("vise.ui.on_hud", "in-game UI draw callback"),
-        ("push_clip_rect", "clip to phone screen rect"),
-        ("vise.ui.draw_image", "in-game vehicle screenshot drawing"),
-        ("phone.screen_rect", "calibrated phone screen rect"),
-        ("set_screen_rect", "phone rect calibration hook"),
+        ('safe_emit("vibay:open"', "emits vibay:open"),
+        ('safe_emit("vibay:close"', "emits vibay:close"),
+        ('vise.events.on, "vibay:closed"', "listens for PhoneKit vibay:closed"),
+        ('safe_emit("vibay:key"', "forwards gamepad keys as vibay:key"),
+        ("vise.input.pad_just_pressed", "gamepad input polling"),
+        ('p("DPAD_UP")', "gamepad up"),
+        ('p("DPAD_DOWN")', "gamepad down"),
+        ('p("DPAD_LEFT")', "gamepad left"),
+        ('p("DPAD_RIGHT")', "gamepad right"),
+        ('p("A")', "gamepad A/enter"),
+        ('p("B")', "gamepad B/back"),
+        ('p("LB")', "left bumper"),
+        ('p("RB")', "right bumper"),
     ]:
         c.check(token in ui, f"mf_ui: {label}")
-    c.check("UpdateLayeredWindow" not in ui and "CreateWindowEx" not in ui, "mf_ui creates no Win32 window")
+    c.check("vise.ui." not in ui and "on_hud" not in ui and "draw_image" not in ui,
+            "mf_ui draws no VISE UI overlay canvas")
+    c.check("UpdateLayeredWindow" not in ui and "CreateWindowEx" not in ui,
+            "mf_ui creates no Win32 window")
 
     entry = read_text(ROOT / "scripts/morefun.luau")
     for token, label in [
+        ("MFConfig", "config module"),
+        ("MFNative", "native module"),
+        ("MFProbe", "probe module"),
         ("MFEconomy", "economy module"),
+        ("MFInternet", "catalog module"),
         ("MFStore", "store module"),
         ("MFUi", "phone UI module"),
+        ("pcall(MFStore.init", "store init"),
+        ("pcall(MFUi.init", "UI init"),
         ("MFStore.tick", "store tick"),
         ("MFUi.tick", "UI tick"),
     ]:
         c.check(token in entry, f"morefun.luau wires {label}")
 
+    # --- PhoneKit native plugin sources ------------------------------------
+    pk_files = [
+        "native/phonekit/probe.cpp",
+        "native/phonekit/ui_render.cpp",
+        "native/phonekit/ui_render.hpp",
+        "native/phonekit/ui_preview.cpp",
+        "native/phonekit/build.cmd",
+        "native/phonekit/build_ui_preview.cmd",
+    ]
+    for rel in pk_files:
+        p = ROOT / rel
+        c.check(p.is_file() and p.stat().st_size > 0, f"PhoneKit source exists: {rel}")
+
+    probe = read_text(ROOT / "native/phonekit/probe.cpp")
+    for token, label in [
+        ("VISE_PLUGIN_ENTRY", "VISE plugin entry point"),
+        ("PhoneKit", "plugin name PhoneKit"),
+        ("register_hook", "VISE host hook registration"),
+        ("subscribe_event", "VISE host event subscription"),
+        ("0x02615F50", "GRAPHICS::_ALLOCATE_RENDER_TARGET implementation hook"),
+        ("0x7661210", "T1 render-target descriptor table lookup"),
+        ("t1_find_desc", "T1 descriptor resolver"),
+        ("det_alloc_rt", "render-target allocation detour"),
+        ("det_update_rt", "entity render-target binding detour"),
+        ("0x00876250", "lazy phone texture creation hook"),
+        ("det_lazy_tex", "lazy texture detour"),
+        ("0x0193DE10", "grcTextureD3D12 init hook"),
+        ("det_tex_init", "texture init detour"),
+        ("g_phone_rt_id", "phone render-target id tracking"),
+        ("g_phone_rt_res", "phone render-target resource tracking"),
+        ("inject_ui_draw", "fullscreen UI injection into phone RT"),
+        ("D3DCompile", "shader compilation for fullscreen quad"),
+        ("DrawInstanced", "fullscreen textured draw"),
+        ("ui_catalog.tsv", "native UI catalog asset load"),
+        ("ui_render.hpp", "shared native UI renderer header"),
+        ("vibay:buy", "emits vibay:buy to Luau store"),
+        ("vibay:closed", "emits vibay:closed to Luau UI"),
+    ]:
+        c.check(token in probe, f"PhoneKit probe.cpp: {label}")
+    for e in ("vibay:open", "vibay:close", "vibay:closed", "vibay:state",
+              "vibay:wallet", "vibay:owned", "vibay:txn", "vibay:key"):
+        c.check(f'"{e}"' in probe, f"PhoneKit subscribes to {e}")
+
+    ui_render = read_text(ROOT / "native/phonekit/ui_render.cpp")
+    for token, label in [
+        ("D2D1CreateFactory", "Direct2D factory"),
+        ("DWriteCreateFactory", "DirectWrite factory"),
+        ("CLSID_WICImagingFactory", "WIC image loading"),
+        ("load_catalog_tsv", "TSV catalog loader"),
+        ("load_catalog_json", "JSON catalog fallback loader"),
+        ("draw_home", "home directory screen"),
+        ("draw_confirm_sheet", "purchase confirm sheet"),
+        ("draw_owned", "owned screen"),
+        ("VibayActionType::Buy", "buy action emission"),
+        ("VibayActionType::CloseApp", "close app action emission"),
+    ]:
+        c.check(token in ui_render, f"PhoneKit ui_render.cpp: {label}")
+
+    native_sources = "\n".join(
+        read_text(ROOT / rel)
+        for rel in [
+            "native/phonekit/probe.cpp",
+            "native/phonekit/ui_render.cpp",
+            "native/phonekit/ui_render.hpp",
+            "native/phonekit/ui_preview.cpp",
+        ]
+    )
+    for bad, label in [
+        ("CreateWindowEx", "no Win32 window creation"),
+        ("CreateWindowW", "no Win32 window creation (W)"),
+        ("CreateWindowA", "no Win32 window creation (A)"),
+        ("UpdateLayeredWindow", "no layered overlay window"),
+        ("WS_EX_LAYERED", "no layered window style"),
+        ("ShowWindow", "no window showing"),
+        ("WebView2", "no WebView2"),
+        ("ICoreWebView2", "no WebView2 COM"),
+        ("CreateCoreWebView2", "no WebView2 loader"),
+    ]:
+        c.check(bad not in native_sources, f"PhoneKit: {label}")
+
+    build_cmd = read_text(ROOT / "native/phonekit/build.cmd")
+    c.check("probe.cpp" in build_cmd and "ui_render.cpp" in build_cmd,
+            "PhoneKit build.cmd compiles probe.cpp + ui_render.cpp")
+    c.check("phonekit.asi" in build_cmd, "PhoneKit build.cmd outputs phonekit.asi")
+    c.check("d3dcompiler.lib" in build_cmd, "PhoneKit build.cmd links d3dcompiler.lib")
+    c.check("..\\third_party\\vise\\include" in build_cmd,
+            "PhoneKit build.cmd defaults to vendored VISE include path")
+    c.check("VISE-src" not in build_cmd, "PhoneKit build.cmd has no local VISE-src path")
+
+    # --- Vendored VISE MIT header ------------------------------------------
+    vise_h = ROOT / "native/third_party/vise/include/vise.h"
+    vise_license = ROOT / "native/third_party/vise/LICENSE"
+    vise_readme = ROOT / "native/third_party/vise/README.md"
+    c.check(vise_h.is_file() and vise_h.stat().st_size > 10000,
+            "vendored VISE header exists: native/third_party/vise/include/vise.h")
+    if vise_h.is_file():
+        vh = read_text(vise_h)
+        for token, label in [
+            ("VISE_PLUGIN_ENTRY", "VISE plugin entry macro"),
+            ("register_hook", "VISE hook API"),
+            ("subscribe_event", "VISE event API"),
+            ("VISE_ABI_MAJOR", "VISE ABI version"),
+        ]:
+            c.check(token in vh, f"vendored vise.h exposes {label}")
+    try:
+        lic = read_text(vise_license)
+    except OSError:
+        lic = ""
+    c.check("MIT License" in lic and "letilav0" in lic, "vendored VISE LICENSE is MIT (letilav0)")
+    try:
+        vr = read_text(vise_readme)
+    except OSError:
+        vr = ""
+    c.check("VISE" in vr and "MIT" in vr and "github.com/letilav0/VISE" in vr,
+            "vendored VISE README explains MIT provenance")
+
+    # --- Event pairing between scripts and PhoneKit ------------------------
+    events = {
+        "vibay:open": ("scripts/lib/mf_ui.luau", "emit"),
+        "vibay:close": ("scripts/lib/mf_ui.luau", "emit"),
+        "vibay:closed": ("scripts/lib/mf_ui.luau", "on"),
+        "vibay:state": ("scripts/lib/mf_store.luau", "emit"),
+        "vibay:wallet": ("scripts/lib/mf_store.luau", "emit"),
+        "vibay:owned": ("scripts/lib/mf_store.luau", "emit"),
+        "vibay:txn": ("scripts/lib/mf_store.luau", "emit"),
+        "vibay:key": ("scripts/lib/mf_ui.luau", "emit"),
+        "vibay:buy": ("scripts/lib/mf_store.luau", "on"),
+    }
+    for ev, (rel, kind) in events.items():
+        txt = read_text(ROOT / rel)
+        token = f'"{ev}"'
+        ok = token in txt
+        c.check(ok, f"event {ev} present in {rel}")
+    for ev in ("vibay:open", "vibay:close", "vibay:closed", "vibay:state",
+               "vibay:wallet", "vibay:owned", "vibay:txn", "vibay:key", "vibay:buy"):
+        c.check(f'"{ev}"' in probe, f"event {ev} shared with PhoneKit")
+
     # --- Installer / repo hygiene ------------------------------------------
     inst = read_text(ROOT / "tools/install_morefun.ps1")
-    c.check("vibay\\shots" in inst and "icon.png" in inst, "installer copies icon + screenshots to scripts/vibay")
-    c.check("native\\morefun_plugin" not in inst, "installer deploys no custom .asi plugin")
+    for token, label in [
+        ("mf_*.luau", "copies Luau library modules"),
+        ("icon.png", "copies phone tile icon"),
+        ("vibay\\shots", "copies in-game screenshots"),
+        ("ui_catalog.tsv", "copies native UI catalog TSV"),
+        ("phonekit.asi", "copies PhoneKit plugin"),
+        ("plugins", "deploys into VISE plugins directory"),
+        ("morefun.asi", "removes stale morefun.asi"),
+    ]:
+        c.check(token in inst, f"installer: {label}")
+    c.check("native\\morefun_plugin" not in inst, "installer does not reference rejected morefun_plugin")
+
     gi = read_text(ROOT / ".gitignore")
-    c.check("*.rpf" in gi and "*.ttpf" in gi and "saves/" in gi, ".gitignore excludes game files/saves")
+    for token, label in [
+        ("AGENTS.md", "ignores AGENTS.md"),
+        ("AGENT.md", "ignores AGENT.md"),
+        ("TODO.md", "ignores TODO.md"),
+        ("rev_report.md", "ignores rev_report.md"),
+        ("opencode.json", "ignores opencode.json"),
+        ("mcp/", "ignores mcp/"),
+        ("docs/SAVE_PROFILE.md", "ignores SAVE_PROFILE.md"),
+        ("tools/verify_phase1.py", "ignores private verify_phase1.py"),
+        ("*.asi", "ignores built .asi binaries"),
+        ("*.obj", "ignores object files"),
+        ("*.exe", "ignores executables"),
+        ("*.dll", "ignores dlls"),
+        ("*.rpf", "ignores game rpf archives"),
+        ("*.ttpf", "ignores game archives"),
+        ("saves/", "ignores saves/"),
+        ("data/", "ignores data/"),
+        ("native/phonekit/build/", "ignores UI preview build dir"),
+    ]:
+        c.check(token in gi, f".gitignore: {label}")
+
+    # --- Public docs / license / workflows ---------------------------------
+    readme = read_text(ROOT / "README.md")
+    c.check("portwatch-verify-6uffyokswxms" in readme.splitlines(),
+            "README keeps exact portwatch verification line")
+    c.check("Apache License" in readme and "2.0" in readme,
+            "README has Apache-2.0 license section")
+    c.check("PhoneKit" in readme and "viBay" in readme and "phonekit.asi" in readme,
+            "README documents viBay + PhoneKit")
+    c.check("12 merchants" in readme or "12 merchants" in read_text(ROOT / "docs/PUBLIC_ARCHITECTURE.md"),
+            "docs mention 12 merchants")
+    lic = read_text(ROOT / "LICENSE")
+    c.check("Apache License" in lic and "Version 2.0" in lic and "http://www.apache.org/licenses/" in lic,
+            "LICENSE is Apache License 2.0")
+    arch = read_text(ROOT / "docs/PUBLIC_ARCHITECTURE.md")
+    for token in ("PhoneKit", "vibay:buy", "vibay:state", "vibay:key", "12 merchants", "Mansion"):
+        c.check(token.lower() in arch.lower(), f"PUBLIC_ARCHITECTURE documents {token}")
+
+    ci = read_text(ROOT / ".github/workflows/ci.yml")
+    for token, label in [
+        ("ubuntu-latest", "Linux static job"),
+        ("py_compile", "Python syntax check"),
+        ("python tools/verify_phase2.py", "offline static verifier"),
+        ("windows-latest", "Windows PhoneKit build job"),
+        ("ilammy/msvc-dev-cmd", "MSVC toolchain setup"),
+        ("native\\phonekit\\build.cmd", "PhoneKit build step"),
+        ("upload-artifact", "PhoneKit artifact upload"),
+    ]:
+        c.check(token in ci, f"CI workflow: {label}")
+
+    rel = read_text(ROOT / ".github/workflows/release.yml")
+    for token, label in [
+        ("\"v*\"", "v* tag trigger"),
+        ("windows-latest", "Windows PhoneKit build job"),
+        ("native\\phonekit\\build.cmd", "PhoneKit build step"),
+        ("phonekit.asi", "packages phonekit.asi into zip"),
+        ("softprops/action-gh-release", "GitHub Release creation"),
+        ("contents: write", "release write permission"),
+    ]:
+        c.check(token in rel, f"Release workflow: {label}")
+
+    check_local_paths(c)
 
 
 def verify_live(c: Checker, runner: Path) -> None:
-    # VISE 0.8.0+ installs alongside runner exe in bin/, older layouts used bin/vise.
+    # VISE 0.8.0+ installs beside the runner exe in bin/; older layouts used bin/vise.
     log = runner / "bin/vise.log"
-    scripts_dir = runner / "bin/scripts"
     if not log.is_file():
         log = runner / "bin/vise/vise.log"
-        scripts_dir = runner / "bin/vise/scripts"
-    c.check(log.is_file(), f"live runner log exists: {log}")
+    c.check(log.is_file(), "live: VISE log exists")
     if log.is_file():
         txt = read_text(log)
-        c.check("version=0.8.0" in txt or "vise_core bootstrap started" in txt, "live: VISE bootstrap log present (>= 0.8.0 expected)")
-        c.check("morefun.luau" in txt or "[MF]" in txt, "live: MoreFun script loaded")
+        c.check("vise_core bootstrap started" in txt or "version=0.8.0" in txt,
+                "live: VISE bootstrap log present (0.8.0+ expected)")
+        c.check("MoreFun entry loaded" in txt or "[MF]" in txt,
+                "live: MoreFun script loaded")
         c.check("viBay store ready" in txt, "live: viBay store ready")
-        c.check("DX12 ImGui overlay installed" in txt or "Luau custom UI/HUD bridge bound" in txt, "live: VISE in-game UI overlay bound")
+        c.check("phonekit.asi" in txt or "PhoneKit" in txt,
+                "live: PhoneKit plugin loaded")
         c.check("[MF][TXN]" in txt, "live: transaction log present")
         c.check("[MF][UI]" in txt, "live: viBay phone UI log present")
-    storage = scripts_dir / ".data/morefun.json"
-    c.check(storage.is_file(), f"live storage exists: {storage}")
-    if storage.is_file():
-        try:
-            st = json.loads(read_text(storage))
-            c.check("ready" in st, "live: storage state ready")
-        except Exception as e:  # noqa: BLE001
-            c.check(False, "live: storage JSON valid", str(e))
+    phone_log = runner / "bin/mf_phone.log"
+    if not phone_log.is_file():
+        phone_log = runner / "bin/vise/mf_phone.log"
+    c.check(phone_log.is_file(), "live: PhoneKit diagnostic log exists (bin/mf_phone.log)")
+    if phone_log.is_file():
+        ptxt = read_text(phone_log)
+        c.check("PhoneKit" in ptxt or "[PHONE_RT]" in ptxt,
+                "live: PhoneKit render-target log present")
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--runner", type=Path, default=None, help="optional runner root for live log checks")
+    ap.add_argument("--runner", type=Path, default=None,
+                    help="optional runner root for live log checks")
     args = ap.parse_args()
     c = Checker()
-    print(f"MoreFun Phase 2 verifier - repo: {ROOT}")
+    print(f"viBay verifier - repo: {ROOT.name}")
     verify_static(c)
     if args.runner:
         verify_live(c, args.runner)

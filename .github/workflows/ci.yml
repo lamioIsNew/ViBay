@@ -22,7 +22,45 @@ jobs:
           python-version: "3.x"
 
       - name: Python syntax check
-        run: python -m py_compile tools/verify_phase2.py
+        run: python -m py_compile tools/verify_phase2.py tools/build_catalog_luau.py
 
       - name: Offline static verifier
         run: python tools/verify_phase2.py
+
+  build-phonekit:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up MSVC x64 toolchain
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Build PhoneKit plugin
+        shell: pwsh
+        run: |
+          cmd /c native\phonekit\build.cmd
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify PhoneKit output
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "native\phonekit\phonekit.asi")) { throw "phonekit.asi was not built" }
+          Get-Item "native\phonekit\phonekit.asi" | Format-List Name,Length
+
+      - name: Build UI preview and run self-tests
+        shell: pwsh
+        run: |
+          cmd /c native\phonekit\build_ui_preview.cmd
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & native\phonekit\build\ui_preview\ui_preview.exe --selftest-only
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload PhoneKit plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: phonekit-windows-x64
+          path: native/phonekit/phonekit.asi
+          if-no-files-found: error

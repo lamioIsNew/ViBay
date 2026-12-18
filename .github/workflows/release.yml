@@ -6,23 +6,83 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  build-phonekit:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up MSVC x64 toolchain
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Build PhoneKit plugin
+        shell: pwsh
+        run: |
+          cmd /c native\phonekit\build.cmd
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify PhoneKit output
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "native\phonekit\phonekit.asi")) { throw "phonekit.asi was not built" }
+          Get-Item "native\phonekit\phonekit.asi" | Format-List Name,Length
+
+      - name: Upload PhoneKit plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: phonekit-windows-x64
+          path: native/phonekit/phonekit.asi
+          if-no-files-found: error
+
   release:
+    needs: build-phonekit
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Package repository files
+      - name: Download PhoneKit plugin
+        uses: actions/download-artifact@v4
+        with:
+          name: phonekit-windows-x64
+          path: dist/phonekit
+
+      - name: Package repository files and PhoneKit plugin
+        shell: bash
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
           git archive --format=zip --prefix="ViBay-${TAG}/" -o "ViBay-${TAG}.zip" HEAD
-          ls -lh "ViBay-${TAG}.zip"
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import zipfile
+
+          tag = os.environ["GITHUB_REF_NAME"]
+          prefix = f"ViBay-{tag}"
+          zip_path = pathlib.Path(f"{prefix}.zip")
+          plugin = pathlib.Path("dist/phonekit/phonekit.asi")
+          if not plugin.is_file():
+              raise SystemExit(f"missing built plugin: {plugin}")
+          with zipfile.ZipFile(zip_path, "a", zipfile.ZIP_DEFLATED) as zf:
+              zf.write(plugin, f"{prefix}/native/phonekit/phonekit.asi")
+          with zipfile.ZipFile(zip_path) as zf:
+              names = set(zf.namelist())
+          expected = f"{prefix}/native/phonekit/phonekit.asi"
+          if expected not in names:
+              raise SystemExit("phonekit.asi missing from release archive")
+          print(f"packaged {zip_path} ({zip_path.stat().st_size} bytes, {len(names)} entries)")
+          PY
+          unzip -l "ViBay-${TAG}.zip" | tail -n 5
 
       - name: Create or update GitHub Release
         uses: softprops/action-gh-release@v2
