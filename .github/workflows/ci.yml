@@ -53,10 +53,22 @@ jobs:
       - name: Build UI preview and run self-tests
         shell: pwsh
         run: |
-          cmd /c native\phonekit\build_ui_preview.cmd
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & native\phonekit\build\ui_preview\ui_preview.exe --selftest-only
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmd /c native\phonekit\build_ui_preview.cmd 2>&1 | Tee-Object -FilePath preview-build.log
+          $buildExit = $LASTEXITCODE
+          if ($buildExit -ne 0) {
+            if ($env:GITHUB_STEP_SUMMARY) {
+              Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "Preview build failed (exit $buildExit):`n``````text`n$(Get-Content preview-build.log -Raw)`n``````"
+            }
+            exit $buildExit
+          }
+          & native\phonekit\build\ui_preview\ui_preview.exe --selftest-only 2>&1 | Tee-Object -FilePath preview-selftest.log
+          $testExit = $LASTEXITCODE
+          if ($testExit -ne 0) {
+            if ($env:GITHUB_STEP_SUMMARY) {
+              Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "Preview selftest failed (exit $testExit):`n``````text`n$(Get-Content preview-selftest.log -Raw)`n``````"
+            }
+            exit $testExit
+          }
 
       - name: Upload PhoneKit plugin
         uses: actions/upload-artifact@v4
