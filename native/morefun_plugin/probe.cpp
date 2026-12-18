@@ -148,12 +148,13 @@ static HRESULT STDMETHODCALLTYPE det_cpr(
 }
 
 using FnCreateReserved = HRESULT (STDMETHODCALLTYPE*)(
-    ID3D12Device*, const D3D12_RESOURCE_DESC*, D3D12_RESOURCE_STATES, REFIID, void**);
+    ID3D12Device*, const D3D12_RESOURCE_DESC*, D3D12_RESOURCE_STATES, const D3D12_CLEAR_VALUE*, REFIID, void**);
 static FnCreateReserved g_orig_cres = nullptr;
 
 static HRESULT STDMETHODCALLTYPE det_cres(
-    ID3D12Device* self, const D3D12_RESOURCE_DESC* desc, D3D12_RESOURCE_STATES st, REFIID riid, void** out) {
-    HRESULT hr = g_orig_cres(self, desc, st, riid, out);
+    ID3D12Device* self, const D3D12_RESOURCE_DESC* desc, D3D12_RESOURCE_STATES st,
+    const D3D12_CLEAR_VALUE* cv, REFIID riid, void** out) {
+    HRESULT hr = g_orig_cres(self, desc, st, cv, riid, out);
     if (SUCCEEDED(hr) && out && *out && desc && desc->Width >= 256 && desc->Height >= 256) {
         mf_log("[RESERVED] ptr=%p %llux%llu fmt=%d flags=0x%x", *out,
                (unsigned long long)desc->Width, (unsigned long long)desc->Height,
