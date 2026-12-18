@@ -88,6 +88,7 @@ end
 local MFNative = safe_require(function() return require("mf_native") end, "mf_native")
 local MFProbe = safe_require(function() return require("mf_probe") end, "mf_probe")
 local MFEconomy = safe_require(function() return require("mf_economy") end, "mf_economy")
+local MFInternet = safe_require(function() return require("mf_catalog") end, "mf_catalog")
 local MFStore = safe_require(function() return require("mf_store") end, "mf_store")
 local MFUi = safe_require(function() return require("mf_ui") end, "mf_ui")
 
@@ -108,6 +109,7 @@ mf_log(
     .. " native=" .. module_state(MFNative)
     .. " probe=" .. module_state(MFProbe)
     .. " economy=" .. module_state(MFEconomy)
+    .. " catalog=" .. module_state(MFInternet)
     .. " store=" .. module_state(MFStore)
     .. " ui=" .. module_state(MFUi)
 )
@@ -119,7 +121,7 @@ if type(MFStore) == "table" and type(MFStore.init) == "function"
     and type(MFConfig.modules.vehicles) == "table" and MFConfig.modules.vehicles.enabled == true
     and type(MFConfig.modules.economy) == "table" and MFConfig.modules.economy.enabled == true
     and type(MFEconomy) == "table" and type(MFEconomy.get_balance) == "function" then
-    local ok_init, err_init = pcall(MFStore.init, MFConfig, MFNative, MFEconomy)
+    local ok_init, err_init = pcall(MFStore.init, MFConfig, MFNative, MFEconomy, MFInternet)
     if ok_init then
         store_ok = true
     else

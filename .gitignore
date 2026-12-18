@@ -40,15 +40,16 @@ docs/SAVE_PROFILE.md
 tools/verify_phase1.py
 
 # Native plugin build artifacts
-native/morefun_plugin/*.obj
-native/morefun_plugin/*.exp
-native/morefun_plugin/*.lib
-native/morefun_plugin/*.map
-native/morefun_plugin/*.pdb
-native/morefun_plugin/*.ilk
-native/morefun_plugin/slotcheck*
-native/morefun_plugin/morefun_test.*
-native/morefun_plugin/target/
+native/phonekit/*.obj
+native/phonekit/*.exp
+native/phonekit/*.lib
+native/phonekit/*.map
+native/phonekit/*.pdb
+native/phonekit/*.ilk
+native/phonekit/slotcheck*
+native/phonekit/morefun_test.*
+native/phonekit/build/
+native/phonekit/target/
 *.obj
 *.ilk
 

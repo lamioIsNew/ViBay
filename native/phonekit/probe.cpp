@@ -115,9 +115,34 @@ static FnCreateRTV g_orig_crtv = nullptr;
 static void STDMETHODCALLTYPE det_crtv(ID3D12Device* self, ID3D12Resource* res, const D3D12_RENDER_TARGET_VIEW_DESC* desc, D3D12_CPU_DESCRIPTOR_HANDLE h) {
     g_orig_crtv(self, res, desc, h);
     if (res) {
-        std::lock_guard<std::mutex> lk(g_mu);
-        g_rtv[h.ptr] = res;
+        bool cand = false;
+        {
+            std::lock_guard<std::mutex> lk(g_mu);
+            g_rtv[h.ptr] = res;
+            auto rit = g_res.find(res);
+            cand = rit != g_res.end() && rit->second.candidate;
+        }
+        if (cand) mf_log("[RTV_CAND] res=%p rtv=0x%llx", res, (unsigned long long)h.ptr);
     }
+}
+
+using FnBarrier = void (STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, UINT, const D3D12_RESOURCE_BARRIER*);
+static FnBarrier g_orig_barrier = nullptr;
+static void STDMETHODCALLTYPE det_barrier(ID3D12GraphicsCommandList* self, UINT n, const D3D12_RESOURCE_BARRIER* barriers) {
+    if (barriers && n > 0) {
+        std::lock_guard<std::mutex> lk(g_mu);
+        for (UINT i = 0; i < n; ++i) {
+            if (barriers[i].Type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION && barriers[i].Transition.pResource) {
+                auto rit = g_res.find(barriers[i].Transition.pResource);
+                if (rit != g_res.end() && rit->second.candidate) {
+                    mf_log("[BARRIER] cl=%p res=%p before=%d after=%d sub=%u", (void*)self, (void*)barriers[i].Transition.pResource,
+                           (int)barriers[i].Transition.StateBefore, (int)barriers[i].Transition.StateAfter,
+                           (unsigned)barriers[i].Transition.Subresource);
+                }
+            }
+        }
+    }
+    g_orig_barrier(self, n, barriers);
 }
 
 using FnCreateSRV = void (STDMETHODCALLTYPE*)(ID3D12Device*, ID3D12Resource*, const D3D12_SHADER_RESOURCE_VIEW_DESC*, D3D12_CPU_DESCRIPTOR_HANDLE);
@@ -285,6 +310,7 @@ static void install_cl_hooks(ID3D12GraphicsCommandList* list) {
     patch_vtable_slot(cl_vt, 9, (void*)&det_close, &tmp); g_orig_close = reinterpret_cast<FnClose>(tmp);
     patch_vtable_slot(cl_vt, 46, (void*)&det_omset, &tmp); g_orig_omset = reinterpret_cast<FnOMSetRT>(tmp);
     patch_vtable_slot(cl_vt, 48, (void*)&det_clear, &tmp); g_orig_clear = reinterpret_cast<FnClearRTV>(tmp);
+    patch_vtable_slot(cl_vt, 26, (void*)&det_barrier, &tmp); g_orig_barrier = reinterpret_cast<FnBarrier>(tmp);
     mf_log("[CLHOOK] patched vt=%p", cl_vt);
 }
 
@@ -343,6 +369,30 @@ static bool __fastcall det_update_rt(void* entity, int p1, int p2) {
     return r;
 }
 
+using FnTexInit = uintptr_t (__fastcall*)(void*, void*);
+static FnTexInit g_orig_tex_init = nullptr;
+static uintptr_t __fastcall det_tex_init(void* tex, void* src) {
+    uintptr_t r = g_orig_tex_init(tex, src);
+    if (tex) {
+        uint16_t w = *reinterpret_cast<uint16_t*>(static_cast<char*>(tex) + 0x38);
+        uint16_t h = *reinterpret_cast<uint16_t*>(static_cast<char*>(tex) + 0x3a);
+        uint8_t fmt = *reinterpret_cast<uint8_t*>(static_cast<char*>(tex) + 0x3f);
+        void* res = *reinterpret_cast<void**>(static_cast<char*>(tex) + 0x20);
+        if (w >= 256 && h >= 256) {
+            bool cand = (w == 512 && h == 512 && fmt == 0x1c);
+            if (cand && res) {
+                ResRec rec{512, 512, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, 1, 1, true};
+                std::lock_guard<std::mutex> lk(g_mu);
+                g_res[res] = rec;
+                mf_log("[TEXINIT] tex=%p res=%p %ux%u fmt=%u CANDIDATE", tex, res, (unsigned)w, (unsigned)h, (unsigned)fmt);
+            } else if (w == 512 || h == 512 || w * h >= 512 * 1024) {
+                mf_log("[TEXINIT] tex=%p res=%p %ux%u fmt=%u", tex, res, (unsigned)w, (unsigned)h, (unsigned)fmt);
+            }
+        }
+    }
+    return r;
+}
+
 static void install_game_hooks(const vise_host_api_v1* host) {
     if (!host || !host->register_hook) {
         mf_log("host register_hook unavailable");
@@ -359,6 +409,12 @@ static void install_game_hooks(const vise_host_api_v1* host) {
                             (void**)&g_orig_update_rt, nullptr, 0u, 0u};
         vise_handle_t h{};
         mf_log("register_hook UPDATE_RT -> %d", (int)host->register_hook(host->ctx, &d, &h));
+    }
+    {
+        vise_hook_desc_v1 d{sizeof(vise_hook_desc_v1), 0u, 0x0193DE10ull, (void*)&det_tex_init,
+                            (void**)&g_orig_tex_init, nullptr, 0u, 0u};
+        vise_handle_t h{};
+        mf_log("register_hook TEXINIT -> %d", (int)host->register_hook(host->ctx, &d, &h));
     }
 }
 
@@ -383,9 +439,9 @@ extern "C" VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* 
         info->size = sizeof(vise_plugin_info_v1);
         info->abi_major = VISE_ABI_MAJOR;
         info->abi_minor = VISE_ABI_MINOR;
-        info->name = {"morefun_probe", 13};
-        info->version = {"0.1.0", 5};
-        info->author = {"MoreFun", 7};
+        info->name = {"PhoneKit", 8};
+        info->version = {"0.2.0", 5};
+        info->author = {"ViBay", 5};
     }
 
     ID3D12CommandAllocator* alloc = nullptr;
