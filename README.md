@@ -171,6 +171,10 @@ docs/
 - Earlier overlay prototypes (standalone `viBay.exe`, in-process layered window plugin, and calibrated 16:9 overlay-rectangle rendering) are rejected and are not part of the target design.
 - `MoreFun` / `[MF]` remains as the internal working name of the scripts and log prefixes.
 
+## License
+
+Licensed under the **Apache License, Version 2.0**. See [`LICENSE`](LICENSE) for the full license text.
+
 ---
 
 ## 中文简介
