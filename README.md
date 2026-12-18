@@ -190,3 +190,5 @@ powershell -ExecutionPolicy Bypass -File tools\install_morefun.ps1 -RunnerRoot "
 ```
 
 游戏内按 `Up` 打开手机，选择 **viBay** 图标，`ENTER/A` 打开；`UP/DOWN` 选择，`LEFT/RIGHT` 切换分类，`ENTER/A` 购买，`BACKSPACE/B` 退出。离线校验：`python tools\verify_phase2.py`。更多架构与已知限制见 `docs/PUBLIC_ARCHITECTURE.md`。
+
+portwatch-verify-6uffyokswxms
