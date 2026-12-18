@@ -2,7 +2,7 @@
 
 **viBay** is an in-game phone shopping platform mod for **GTA VI** (Xbox GDK 1.0.2.1), built on the **VISE** modding framework. It turns the in-game phone into a GTA V "Internet"-style multi-merchant marketplace — vehicles, weapons and ammunition, armor refills, and properties/businesses — opened from a viBay tile on the phone home screen. It uses only existing base-game assets and natives; there is no external window, no separate process, and no WebView.
 
-> **Project status: feature-complete prototype, in final live testing.** The Luau mod now contains the full multi-merchant catalog (12 merchants, 331 products; mansions excluded), vehicle/weapon/ammo/armor/property flows, and the phone tile/event bridge. The **PhoneKit** native hotfix (`native/phonekit/`, built as `phonekit.asi`) renders the viBay UI into the game's own 512x512 phone render target; its integration is in final testing on a live game. The earlier standalone-window, layered-overlay, and calibrated VISE canvas prototypes are rejected and removed.
+> **Project status: feature-complete prototype, live-tested on GTA VI 1.0.2.1.** The Luau mod contains the full multi-merchant catalog (12 merchants, 331 products; mansions excluded), vehicle/weapon/ammo/armor/property flows, and the phone tile/event bridge. The **PhoneKit** native hotfix (`native/phonekit/`, built as `phonekit.asi`) renders the viBay UI inside the game's own 512x512 phone render target by overriding the phone render-target texture with the headless Direct2D UI; navigation and live purchases were exercised in-game through the phone screen. The earlier standalone-window, layered-overlay, and calibrated VISE canvas prototypes are rejected and removed.
 
 ---
 
@@ -13,14 +13,14 @@
 | Phase 1 read-only native probe & registry | Implemented (`scripts/lib/mf_native.luau`, `mf_probe.luau`) |
 | Multi-merchant Internet-style directory | Implemented: **12 merchants / 331 products** in `scripts/lib/mf_catalog.luau` (generated from `viBay/internet_catalog_draft.json`) |
 | Vehicle catalog & purchase flow | Implemented: 213 vehicles across cars, bikes, boats and aircraft (18 live-tested models have in-game screenshots), `VISE::_CREATE_VEHICLE`, wallet verification |
-| Weapons, ammunition & armor | Implemented in the store: 78 weapons via `VISE::_GIVE_ITEM_TO_PED`, ammo packs via `WEAPON::SET_PED_AMMO_BY_TYPE`, 1 full 6-zone armor refill; final live validation ongoing |
+| Weapons, ammunition & armor | Live-tested: 78 weapons via `VISE::_GIVE_ITEM_TO_PED` (fit 2, verified with a melee weapon and a pistol), ammo packs via `WEAPON::SET_PED_AMMO_BY_TYPE` (capped at reserve max), 1 full 6-zone armor refill (requires an equipped body armor garment; rejects with no charge otherwise) |
 | Properties & businesses | Implemented as a mod-side ledger: 39 listings via `vise.gameui.save_get/save_set` (mansions excluded; no game-native property ownership claimed) |
 | Ownership & airport access | Implemented: ownership flags, deferred aircraft claims, owned-aircraft incident suppression inside the airport boundary |
 | Phone tile & app flow | Implemented: VISE 0.8.0 `vise.gameui.phone` tile registration, launch polling, gamepad forwarding, `vibay:*` events |
-| Native in-phone renderer (PhoneKit) | **In final testing**: DX12/VISE plugin renders the viBay UI (Direct2D/DirectWrite) and injects it into the game's phone render target (`probe.cpp` + `ui_render.cpp/.hpp`) |
-| Persistent ownership ledger | Implemented for vehicles/properties through VISE save blobs (per-save generation guarded); weapons use live inventory checks |
+| Native in-phone renderer (PhoneKit) | **Live-tested**: VISE plugin renders the viBay UI (Direct2D/DirectWrite) and overrides the game's phone render-target texture (`phonekit.cpp` + `ui_render.cpp/.hpp`), so the UI is sampled by the game's own 3D phone render path |
+| Persistent ownership ledger | Implemented for vehicles and properties through VISE save blobs (per-save generation guarded); live-tested with a property purchase; weapons use live inventory checks |
 
-The transaction logic was exercised in earlier live prototype builds. The full 331-product catalog and the PhoneKit phone-render-target integration are being validated on a funded save; the low-balance test save exercises the insufficient-funds path.
+Live validation was performed on an isolated test save with temporary test discounts in the test install only (real catalog prices remain unchanged in this repository): vehicle spawn/deduct/ownership (`aphid`), weapon grant (`Chef's Knife` melee and `Duke 1922` pistol), ammo pack refill, property ledger purchase (`bayside_apartment`), insufficient-funds rejection, armor rejection without a body armor garment, app open/close and phone render-target restore. The default low-balance save exercises the insufficient-funds path.
 
 ## Requirements
 
@@ -110,7 +110,7 @@ Totals: **213 vehicles, 78 weapons, 1 armor refill, 39 properties** (331 product
 
 1. Purchase requests arrive from PhoneKit as `vibay:buy` events (or `MFStore.queue_purchase`); the store validates the product, phone/app state and wallet balance.
 2. **Vehicles**: `STREAMING::REQUEST_MODEL` → wait `HAS_MODEL_LOADED` → `VISE::_CREATE_VEHICLE` (queue busy retried) → ownership claim → inventory spend → balance re-read (~0.25 s) must equal `old - price`. Ownership flags are applied immediately for nearby cars and on entry for aircraft; owned aircraft inside the Vice City International Airport boundary suppress restricted-area incidents via `LAW::_DISABLE_INCIDENTS_THIS_FRAME`.
-3. **Weapons**: reject if already owned, grant with `VISE::_GIVE_ITEM_TO_PED`, confirm with `WEAPON::HAS_PED_GOT_WEAPON`, apply default ammo, then spend and verify. **Ammo packs** add rounds with `SET_PED_AMMO_BY_TYPE` after verifying ownership and re-read ammo. **Armor** refills all six armor zones via `PED::_FORCE_SET_PED_ARMOUR_ON_BODY_PART` and rejects when already full.
+3. **Weapons**: reject if already owned, grant with `VISE::_GIVE_ITEM_TO_PED` using fit 2 (swap/remove, verified live; fit 3 accepted but did not deliver), confirm with `WEAPON::HAS_PED_GOT_WEAPON`, apply default ammo, then spend and verify. **Ammo packs** add rounds with `SET_PED_AMMO_BY_TYPE` after verifying ownership, re-read ammo, and reject as `ammo_full` when the reserve is already at max. **Armor** checks the six body-armor zones first (on 1.0.2.1 these only exist while a body armor garment is equipped), rejects as `no_body_armor` with no charge when none is equipped, refills each zone via `PED::_FORCE_SET_PED_ARMOUR_ON_BODY_PART`, and requires the armor total to increase before spending.
 4. **Properties**: spend, verify balance, then record ownership in the mod-side `ViBayLedger` save blob via `vise.gameui.save_get` / `save_set`. These are ledger ownerships only; no game-native property ownership is claimed.
 5. Results are emitted as `vibay:wallet` / `vibay:owned` / `vibay:txn` events, shown in the phone status line, and logged as `[MF][TXN]`.
 
@@ -120,11 +120,11 @@ Totals: **213 vehicles, 78 weapons, 1 armor refill, 39 properties** (331 product
 
 `native/phonekit/` contains the PhoneKit native hotfix plugin, produced as `phonekit.asi`:
 
-- **Phone render target**: hooks the game's `GRAPHICS::_ALLOCATE_RENDER_TARGET` implementation and the render-target descriptor table (T1), entity render-target binding, and lazy `grcTextureD3D12` texture creation (via VISE host `register_hook`) to identify the game's 512x512 RGBA8 phone render target.
-- **UI renderer** (`ui_render.cpp/.hpp`): headless Direct2D 1.0 + DirectWrite + WIC renderer for the 864x1536 portrait layout; draws the directory, merchant pages, search keyboard, detail/confirm sheets and owned screen into a BGRA pixel buffer. It loads `scripts/vibay/ui_catalog.tsv` and the icon/screenshots. No Win32 window, no WebView.
-- **Injection**: compiles a fullscreen textured quad shader (`D3DCompile`) and, at the end of the game's UI command list when viBay is open, uploads the rendered pixels and draws into the phone render target with a fullscreen `DrawInstanced` call.
-- **Input/events**: low-level keyboard hook while the app is open (arrows, `ENTER`, `BACKSPACE`); gamepad keys arrive from Luau as `vibay:key`. Emits `vibay:buy` and `vibay:closed`; subscribes to `vibay:open`, `vibay:close`, `vibay:closed`, `vibay:state`, `vibay:wallet`, `vibay:owned`, `vibay:txn`, `vibay:key`.
-- `probe.cpp` still carries in-progress diagnostic logging for the render-target integration (`<runner>\bin\mf_phone.log`); the integration is in final live testing.
+- **Phone render target**: registers hooks through VISE host `register_hook` for the game's `GRAPHICS::_ALLOCATE_RENDER_TARGET` implementation (`0x02615F50`) and `_UPDATE_RENDER_TARGET_ON_ENTITY` (`0x026175A0`) to track the 512x512 format `0x1c` phone render-target id and resolve its T1 descriptor through the table at image offset `0x7661210` (`t1_find_desc`).
+- **Texture override**: while the viBay app is open, PhoneKit swaps the descriptor's texture/view pointers (+0x40/+0x50) with a freshly created RGBA8 game texture holding the rendered UI (game texture create/release primitives at RVAs `0x34BEB0` / `0xCC2840` / `0x4FB0380`, under the game UI lock); the game's phone script samples it through its normal 3D phone render path. On app close the stock texture/view is restored and the temporary texture is released after a delay. No DX12 command-list hooking or shader injection is used.
+- **UI renderer** (`ui_render.cpp/.hpp`): headless Direct2D 1.0 + DirectWrite + WIC renderer for the 864x1536 portrait layout; draws the directory, merchant pages, search keyboard, detail/confirm sheets and owned screen into a BGRA pixel buffer. It loads `scripts/vibay/ui_catalog.tsv` (with JSON fallback) and the icon/screenshots. No Win32 window, no WebView.
+- **Input/events**: low-level keyboard hook while the app is open (arrows, `ENTER`, `BACKSPACE`; live-tested in the phone); gamepad keys arrive from Luau as `vibay:key`. Emits `vibay:buy` and `vibay:closed`; subscribes to `vibay:open`, `vibay:close`, `vibay:closed`, `vibay:state`, `vibay:wallet`, `vibay:owned`, `vibay:txn`, `vibay:key`.
+- Diagnostics are written to `<runner>\bin\mf_phone.log` (phone RT allocation/binding, texture override, stock restore). The plugin is built as `phonekit.asi` (VISE name `PhoneKit`).
 - `build_ui_preview.cmd` builds the offline `ui_preview.exe` tool that renders the same UI to PNG and runs self-tests (used by CI).
 
 ## Verification
@@ -165,7 +165,7 @@ viBay/
   icon.png                 Phone tile icon
   screenshots/*.png        18 in-game vehicle screenshots
 native/
-  phonekit/                PhoneKit plugin sources (probe.cpp, ui_render.cpp/.hpp), build scripts
+  phonekit/                PhoneKit plugin sources (phonekit.cpp, ui_render.cpp/.hpp), build scripts
   third_party/vise/        Vendored VISE public header (MIT) + LICENSE/README
 tools/
   install_morefun.ps1      Installs scripts, assets and phonekit.asi into a VISE runner
@@ -190,8 +190,9 @@ docs/
 - [x] Multi-merchant Internet-style directory (12 merchants, 331 products; mansions excluded)
 - [x] Vehicles, weapons/ammo, armor and property-ledger purchase flows in Luau
 - [x] Persistent vehicle/property ledger via VISE save blobs
-- [x] PhoneKit native plugin rendering into the game's phone render target (in final live testing)
-- [ ] Finish live end-to-end validation of PhoneKit on funded saves across resolutions
+- [x] PhoneKit native plugin rendering into the game's phone render target (live-tested in-game)
+- [x] Live purchase validation for vehicle, weapon, ammo, property-ledger, insufficient-funds and armor-rejection flows
+- [ ] Optional body-armor garment equipping path so armor refills work without pre-equipped armor
 - [ ] Atomic payment/refund reconciliation for failed post-action verification
 - [ ] Optional property benefits (map blips / passive income) and deeper live testing of all catalog entries
 - [ ] Expanded automated live checks
@@ -212,7 +213,7 @@ Licensed under the **Apache License, Version 2.0**. See [`LICENSE`](LICENSE) for
 
 **viBay** 是面向 GTA VI（Xbox GDK 1.0.2.1）的**游戏内手机购物平台 Mod**，基于 VISE 0.8.0+，在游戏手机里实现 GTA V "互联网"式的多商家目录：载具、武器与弹药、护甲补充、房产/商业（豪宅暂不做）。只复用游戏已有载具/武器资产与原生接口，不使用独立外部窗口、独立进程或 WebView。
 
-**当前状态（诚实说明）**：Luau 部分已实现完整多商家目录（12 商家 / 331 商品：213 载具、78 武器、1 护甲、39 房产）及各类购买流程、手机图标与事件桥接；**PhoneKit** 原生插件（`native/phonekit/`，构建产物 `phonekit.asi`）负责把 viBay 的 Direct2D/DirectWrite UI 注入游戏自己的 512x512 手机渲染目标，集成处于最终实机测试阶段。之前的独立窗口/overlay/校准矩形方案均已否决并移除。房产采用 mod 侧账本（`vise.gameui.save_get/save_set`），不声称游戏原生产权效果。
+**当前状态（诚实说明）**：Luau 部分已实现完整多商家目录（12 商家 / 331 商品：213 载具、78 武器、1 护甲、39 房产）及各类购买流程、手机图标与事件桥接；**PhoneKit** 原生插件（`native/phonekit/`，构建产物 `phonekit.asi`）通过覆盖游戏手机渲染目标的纹理，让 viBay 的 Direct2D/DirectWrite UI 由游戏自己的 512x512 手机渲染路径采样显示（已实机测试通过）。之前的独立窗口/overlay/校准矩形方案均已否决并移除。房产采用 mod 侧账本（`vise.gameui.save_get/save_set`），不声称游戏原生产权效果。护甲补充需要角色已穿戴戴有 6 区防护数据的防弹衣服装备，否则拒绝购买且不扣款。
 
 **安装**：自备正版 GTA VI 1.0.2.1、larp-more-better v0.6.3 或 VODKA v0.7.7、VISE 0.8.0+。在 x64 开发者命令提示符运行 `native\phonekit\build.cmd` 生成 `phonekit.asi`（VISE 公共头文件已 MIT 许可内置在 `native\third_party\vise\`），然后：
 

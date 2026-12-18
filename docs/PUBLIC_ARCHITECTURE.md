@@ -21,11 +21,11 @@ viBay has two cooperating parts installed into the runner's VISE directories:
    - `morefun.luau` is the entry script that loads modules, initializes the store and UI, ticks both, and keeps the one-shot read-only Phase 1 probe.
 
 2. **PhoneKit native plugin** (`native/phonekit/`, built as `phonekit.asi`, installed to `<vise>/plugins/`):
-   - A headless DX12/VISE native plugin (`probe.cpp` + `ui_render.cpp/.hpp`) with no Win32 window and no WebView.
-   - It locates the game's 512x512 RGBA8 phone render target, renders the viBay marketplace UI with Direct2D/DirectWrite/WIC, uploads the pixels into a BGRA texture, and injects a fullscreen textured draw into the game's phone render target at the end of the UI command list.
+   - A headless VISE native plugin (`phonekit.cpp` + `ui_render.cpp/.hpp`) with no Win32 window and no WebView.
+   - It tracks the game's 512x512 RGBA8 phone render target, renders the viBay marketplace UI with Direct2D/DirectWrite/WIC, and overrides the phone render-target descriptor's texture/view with a freshly created game RGBA8 texture holding the rendered UI. The game's own phone render path samples that texture on the 3D phone, and the stock texture/view is restored when the app closes.
    - It captures keyboard input while viBay is open, accepts gamepad keys forwarded by Luau, and exchanges `vibay:*` events with the scripts through VISE's event bus.
 
-The integration of the PhoneKit phone render-target path is in final live testing; the in-progress diagnostics live in `probe.cpp`.
+This phone-render-target texture override path is live-tested in the game; diagnostics are written to `mf_phone.log`.
 
 ## 3. Repository components
 
@@ -42,10 +42,10 @@ The integration of the PhoneKit phone render-target path is in final live testin
 | `viBay/internet_catalog_draft.json` | Authoritative catalog (schema `vibay.internet_catalog.draft.v1`): 12 merchants, 331 products, verification flags and source notes. |
 | `viBay/ui_catalog.tsv`, `scripts/vibay/ui_catalog.tsv` | Generated TSV consumed by the PhoneKit native renderer (record types M/V/W/A/P). |
 | `viBay/icon.png`, `viBay/screenshots/*.png`, `viBay/catalog.json` | Phone tile icon, 18 in-game vehicle screenshots, legacy 18-vehicle catalog mirror. |
-| `native/phonekit/probe.cpp` | PhoneKit VISE plugin: DX12/game hooks, phone render-target identification, UI injection draw, event bridge, input handling, diagnostics. |
+| `native/phonekit/phonekit.cpp` | PhoneKit VISE plugin: game render-target hooks, T1 descriptor lookup, phone texture override, event bridge, keyboard input, glass/screen restore and diagnostics. |
 | `native/phonekit/ui_render.cpp/.hpp` | Headless Direct2D 1.0 + DirectWrite + WIC renderer and navigation state machine for the viBay UI. |
 | `native/phonekit/ui_preview.cpp`, `build_ui_preview.cmd` | Offline preview PNG generator and self-tests for the native UI renderer. |
-| `native/phonekit/build.cmd` | MSVC x64 build script producing `phonekit.asi` (uses the vendored VISE header, links `d3d12`, `d3dcompiler`, `d2d1`, `dwrite`, `windowscodecs`, etc.). |
+| `native/phonekit/build.cmd` | MSVC x64 build script producing `phonekit.asi` (uses the vendored VISE header, links `d2d1`, `dwrite`, `windowscodecs` and Windows system libraries). |
 | `native/third_party/vise/` | Vendored VISE public C ABI header (`include/vise.h`) with MIT `LICENSE` and provenance `README.md`. |
 | `tools/build_catalog_luau.py` | Generates `scripts/lib/mf_catalog.luau` and `ui_catalog.tsv` from the draft catalog. |
 | `tools/install_morefun.ps1` | Installs scripts, assets and `phonekit.asi` into a VISE runner; removes stale `morefun.asi`. |
@@ -125,9 +125,9 @@ PhoneKit renders the app screens (home directory with featured/sponsored cards, 
 
 ### Weapons, ammo and armor
 
-- **Weapon buy**: reject if `HAS_PED_GOT_WEAPON`/`IS_PED_CARRYING_WEAPON` is already true; call `VISE::_GIVE_ITEM_TO_PED(ped, hash, count, fit)`; wait for the weapon to register; spend; verify; grant default ammo with `WEAPON::SET_PED_AMMO_BY_TYPE`.
-- **Ammo pack**: require weapon ownership; resolve ammo type via `GET_PED_AMMO_TYPE_FROM_WEAPON`; increase ammo with `SET_PED_AMMO_BY_TYPE`; require ammo to increase; spend; verify.
-- **Armor refill**: read `PED::_GET_PED_TOTAL_ARMOUR`; reject if already full (`>= 599`); for zones 0..5 read `PED::_GET_PED_MAX_ARMOUR_ON_BODY_PART` and apply `PED::_FORCE_SET_PED_ARMOUR_ON_BODY_PART`; require armor total to increase; spend; verify. `PED::SET_PED_ARMOUR` is intentionally not used.
+- **Weapon buy**: reject if `HAS_PED_GOT_WEAPON`/`IS_PED_CARRYING_WEAPON` is already true; call `VISE::_GIVE_ITEM_TO_PED(ped, hash, count, 2)` (fit 2 = swap/remove, live-verified; fit 3 accepted but did not deliver the item in live tests); wait for the weapon to register; spend; verify; grant default ammo with `WEAPON::SET_PED_AMMO_BY_TYPE`.
+- **Ammo pack**: require weapon ownership; resolve ammo type via `GET_PED_AMMO_TYPE_FROM_WEAPON`; set the reserve to `min(current + qty, max)` via `SET_PED_AMMO_BY_TYPE` (the game caps at the reserve maximum); require ammo to increase (otherwise reject as `ammo_full` with no charge); spend; verify.
+- **Armor refill**: read `PED::_GET_PED_TOTAL_ARMOUR`; reject if already full (`>= 599`). Read `PED::_GET_PED_MAX_ARMOUR_ON_BODY_PART` for zones 0..5 first: on 1.0.2.1 these zone slots only exist while a body armor garment is equipped, so reject as `no_body_armor` with no charge when none reports a positive maximum. Otherwise refill each zone with `PED::_FORCE_SET_PED_ARMOUR_ON_BODY_PART`, require armor total to increase, then spend and verify. `PED::SET_PED_ARMOUR` is intentionally not used (it is an expiry-timer trap on this build).
 - Weapon ownership in the UI combines the session list with a throttled live `HAS_PED_GOT_WEAPON` scan; weapons are not persisted in the ledger.
 
 ### Properties and ledger
@@ -156,18 +156,17 @@ Logs use `[MF][TXN]`, `[MF][LEDGER]`, `[MF][AIRPORT]` prefixes.
 
 ## 9. PhoneKit native rendering architecture
 
-`native/phonekit/probe.cpp` is the VISE plugin entry (`VISE_PLUGIN_ENTRY`, name `PhoneKit`) and `ui_render.cpp/.hpp` is the renderer:
+`native/phonekit/phonekit.cpp` is the VISE plugin entry (`VISE_PLUGIN_ENTRY`, name `PhoneKit`, version `0.3.0`) and `ui_render.cpp/.hpp` is the renderer:
 
-- **Phone render-target discovery**: resolves the game image base through VISE's host `target_image`, registers hooks through the VISE host `register_hook` for the game's `GRAPHICS::_ALLOCATE_RENDER_TARGET` implementation (`0x02615F50`), the entity render-target updater (`0x026175A0`), the lazy texture creator (`0x00876250`) and `grcTextureD3D12::Init` (`0x0193DE10`), and resolves the 512x512 RGBA8 descriptor through the T1 descriptor table (`t1_find_desc` reading the table pointer at image offset `0x7661210`). A 512x512 format `0x1c` allocation selects the tracked phone render-target id; lazy texture creation/binding resolves its `ID3D12Resource*`.
-- **DX12 hooks**: patches `ID3D12Device`/`ID3D12GraphicsCommandList` vtable slots (CreateCommandList, CreateCommittedResource, CreatePlacedResource, CreateReservedResource, CreateRenderTargetView, CreateShaderResourceView, OMSetRenderTargets, ClearRenderTargetView, DrawInstanced, DrawIndexedInstanced, Close) to track command lists that touch the phone target and inject the UI quad before `Close`.
-- **UI renderer**: headless Direct2D 1.0 + DirectWrite + WIC renderer with an 864x1536 logical portrait canvas; supports full-target stretch (for the square phone RT) and letterbox/viewport calibration. It loads `scripts/vibay/ui_catalog.tsv` (with JSON fallback) and icon/screenshot assets, caches images/bitmaps, and redraws only when the UI state changes.
-- **Injection**: compiles vertex/pixel shaders with `D3DCompile`, creates an upload-heap BGRA texture plus SRV/RTV, uploads the rendered pixels on change, transitions the phone RT resource, and draws a fullscreen triangle (`DrawInstanced(3,1,0,0)`) into the game's phone render target when viBay is open. No Win32 window, layered overlay, or WebView is created.
-- **Input**: a low-level keyboard hook (installed while active) maps arrows/`ENTER`/`BACKSPACE` to UI keys; gamepad keys arrive via `vibay:key`. UI actions emit `vibay:buy` or `vibay:closed`. Health/state updates arrive via `vibay:open/close/closed/state/wallet/owned/txn`.
-- **Diagnostics**: writes to `<runner>\bin\mf_phone.log`; `probe.cpp` still contains in-progress integration instrumentation, and the phone RT injection is in final live testing. Preview images in `docs/previews/` are generated by `ui_preview.exe` using the same renderer.
+- **Phone render-target discovery**: resolves the game image base through VISE's host `target_image` and registers hooks through the VISE host `register_hook` for the game's `GRAPHICS::_ALLOCATE_RENDER_TARGET` implementation (`0x02615F50`) and `_UPDATE_RENDER_TARGET_ON_ENTITY` (`0x026175A0`). A 512x512 format `0x1c` allocation selects the tracked phone render-target id; its descriptor is resolved through the T1 render-target table (`t1_find_desc`, bucket table pointer at image offset `0x7661210`, 0x890-byte buckets, 16 entries of 0x88 bytes: key at +0x00, descriptor at +0x08).
+- **Texture override**: while the viBay app is open, PhoneKit reads the descriptor's texture/view pointers (+0x40/+0x50) and swaps them for a game RGBA8 texture created with the same primitives VISE uses for pictures (`create_texture` RVA `0x34BEB0`, `make_view` RVA `0xCC2840`, `release_texture` RVA `0x4FB0380`, under the game UI lock). The texture is recreated only when the headless UI renders a new frame. When the app closes, the original texture/view is restored and temporary textures are released after a 1-second delay so the render queue never samples a freed texture. No DX12 command-list hooks, shader compilation, or draw injection are used.
+- **UI renderer**: headless Direct2D 1.0 + DirectWrite + WIC renderer with an 864x1536 logical portrait canvas rendered into the game phone texture (512x512). It loads `scripts/vibay/ui_catalog.tsv` (with JSON fallback) and icon/screenshot assets, caches images/bitmaps, and redraws only when the UI state changes.
+- **Input**: a low-level keyboard hook (active only while the app is open) maps arrows/`ENTER`/`BACKSPACE` to UI keys and swallows them from the game; gamepad keys arrive via `vibay:key`. UI actions emit `vibay:buy` or `vibay:closed`. State updates arrive via `vibay:open/close/closed/state/wallet/owned/txn`. Events carry `state.armor_full` updates: armor success/full failure sets it, reopening the app clears it so the store re-validates.
+- **Diagnostics**: writes to `<runner>\bin\mf_phone.log` (phone RT allocation/binding, texture override serials, stock restore). Preview images in `docs/previews/` are generated by `ui_preview.exe` using the same renderer.
 
 ## 10. Build, install, verification and release
 
-- **Build PhoneKit**: run `native/phonekit/build.cmd` from an x64 MSVC environment. It compiles `probe.cpp` and `ui_render.cpp` against the vendored `native/third_party/vise/include/vise.h` and links `d3d12.lib d3dcompiler.lib dxgi.lib d2d1.lib dwrite.lib windowscodecs.lib` plus system libraries, producing `native/phonekit/phonekit.asi`.
+- **Build PhoneKit**: run `native/phonekit/build.cmd` from an x64 MSVC environment. It compiles `phonekit.cpp` and `ui_render.cpp` against the vendored `native/third_party/vise/include/vise.h` and links `user32.lib kernel32.lib d2d1.lib dwrite.lib windowscodecs.lib ole32.lib gdi32.lib`, producing `native/phonekit/phonekit.asi`.
 - **Install**: `tools/install_morefun.ps1 -RunnerRoot <runner>` copies Luau scripts, icon, 18 screenshots, `ui_catalog.tsv`, and `phonekit.asi` to `<vise>/plugins`, removing stale `morefun.asi`.
 - **Offline verifier**: `python tools/verify_phase2.py` validates scripts, catalog counts (12 merchants / 331 products), generated Luau/TSV consistency, previews/screenshots, store invariants, PhoneKit source properties (no Win32 window/WebView APIs), shared event names, vendored VISE MIT header, installer, `.gitignore`, docs/license, workflows, and no local machine paths/private save ids in public text files.
 - **Live checks**: `--runner <path>` optionally reads `bin/vise.log` and `bin/mf_phone.log`; not used by CI and contains no hardcoded local paths.
@@ -181,7 +180,7 @@ Logs use `[MF][TXN]`, `[MF][LEDGER]`, `[MF][AIRPORT]` prefixes.
 
 ## 12. Roadmap
 
-1. Complete live end-to-end validation of PhoneKit phone-render-target rendering across resolutions and UI screens.
-2. Validate remaining weapon/ammo/armor and property flows on funded saves.
+1. Add an optional body-armor garment equipping path so armor refills work without pre-equipped body armor.
+2. Validate remaining catalog entries and additional resolutions/UI screens.
 3. Add refund/reconciliation on failed post-action payment verification.
 4. Optional property benefits (map blips / passive income, off by default) and expanded live tests for all catalog entries.

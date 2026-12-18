@@ -830,7 +830,7 @@ local function start_purchase(vid: string, mode: string, cmd_seq: number, ped: a
     if kind ~= "weapon" then
         norm_mode = "buy"
     end
-    local display_name = if kind == "weapon" and norm_mode == "ammo" then "Weapon Ammo" else pname
+    local display_name = pname
 
     local price = tonumber(product.price) or 0
     if kind == "weapon" and norm_mode == "ammo" then
@@ -984,7 +984,12 @@ local function start_purchase(vid: string, mode: string, cmd_seq: number, ped: a
         )
         local new_ammo = get_ammo(ped, ammo_type)
         if not okSet or new_ammo == nil or new_ammo <= current then
-            write_txn(cmd_seq, vid, false, "ammo_unavailable", price, wallet, kind, norm_mode, display_name)
+            -- SET_PED_AMMO_BY_TYPE caps the reserve at the weapon's max ammo;
+            -- when the reserve is already full the count does not change and
+            -- nothing is charged.
+            local full = new_ammo ~= nil and math.floor(new_ammo) >= math.floor(current) and current > 0
+            local why = if full then "ammo_full" else "ammo_unavailable"
+            write_txn(cmd_seq, vid, false, why, price, wallet, kind, norm_mode, display_name)
             return false
         end
         local okS, res, old_balance = eco.spend(
@@ -1044,7 +1049,13 @@ local function start_purchase(vid: string, mode: string, cmd_seq: number, ped: a
         if type(zones) ~= "table" or #zones == 0 then
             zones = { 0, 1, 2, 3, 4, 5 }
         end
-        local any_ok = false
+        -- First pass: read the per-zone max values. On 1.0.2.1 the six
+        -- body-armor zone slots only hold live zone data when the ped wears a
+        -- body-armor garment (the zone object pointers are null otherwise, and
+        -- _FORCE_SET_PED_ARMOUR_ON_BODY_PART is a silent no-op). Detect that
+        -- before touching anything so we never charge for a no-op refill.
+        local zone_values = {}
+        local has_armor_zones = false
         for i = 1, #zones do
             local zone = to_num(zones[i])
             if zone ~= nil then
@@ -1059,23 +1070,29 @@ local function start_purchase(vid: string, mode: string, cmd_seq: number, ped: a
                 )
                 if okm and type(mx) == "number" and mx > 0.0 then
                     value = mx
+                    has_armor_zones = true
                 end
-                local oks = pcall(
-                    vise.native.call,
-                    "PED::_FORCE_SET_PED_ARMOUR_ON_BODY_PART",
-                    "h,f32,i32,b->",
-                    ped,
-                    value,
-                    zone,
-                    false
-                )
-                if oks then
-                    any_ok = true
-                end
+                zone_values[#zone_values + 1] = { zone = zone, value = value }
             end
         end
+        if not has_armor_zones then
+            write_txn(cmd_seq, vid, false, "no_body_armor", price, wallet, kind, norm_mode, display_name)
+            return false
+        end
+        for i = 1, #zone_values do
+            local z = zone_values[i]
+            pcall(
+                vise.native.call,
+                "PED::_FORCE_SET_PED_ARMOUR_ON_BODY_PART",
+                "h,f32,i32,b->",
+                ped,
+                z.value,
+                z.zone,
+                false
+            )
+        end
         local total1 = get_total_armour(ped)
-        if not any_ok or total1 == nil or total1 <= total0 + 0.001 then
+        if total1 == nil or total1 <= total0 + 0.001 then
             write_txn(cmd_seq, vid, false, "already_full", price, wallet, kind, norm_mode, display_name)
             return false
         end
@@ -1292,6 +1309,10 @@ local function tick_pending(ped: any, step: number): ()
                 write_txn(p.seq, p.product.id, false, "player_unavailable", p.price, S.wallet, "weapon", "buy", p.name)
                 return
             end
+            -- GiveItemFit 2 (swap and remove the replaced item) is the path
+            -- VISE 0.8.0's own trainer uses and the one verified live on
+            -- 1.0.2.1 (fit 3 "store without equipping" accepted but never
+            -- delivered melee/weapon items in the live grant test).
             local okG, res = pcall(
                 vise.native.call,
                 "VISE::_GIVE_ITEM_TO_PED",
@@ -1299,7 +1320,7 @@ local function tick_pending(ped: any, step: number): ()
                 ped,
                 p.item_hash_num,
                 p.grant_count,
-                p.grant_fit
+                2
             )
             if not okG then
                 log_txn("seq=" .. tostring(p.seq) .. " weapon_give_error=" .. tostring(res))

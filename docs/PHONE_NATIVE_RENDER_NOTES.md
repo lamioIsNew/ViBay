@@ -9,6 +9,16 @@ the local game executable `game_scarlett_master.exe`
 Everything below is static unless explicitly marked **unverified/live**. No game files
 or repo code were modified; this file is the only output.
 
+> **Implementation outcome (live, verified):** PhoneKit implements this through the T1
+> descriptor texture override. `GRAPHICS::_ALLOCATE_RENDER_TARGET` / `_UPDATE_RENDER_TARGET_ON_ENTITY`
+> hooks identify the 512x512 `0x1C` phone RT id; while viBay is open, the T1 descriptor's
+> texture/view pointers (`+0x40`/`+0x50`) are swapped for a game RGBA8 texture built with the
+> same create/make-view/release primitives VISE uses for pictures, and the original pointers
+> are restored on app close. Earlier experiments with DX12 command-list hooks and fullscreen
+> shader injection into host resources were abandoned because the host resource identity and
+> draw timing are not reliable; the descriptor override renders through the game's own phone
+> script render path and was verified live in-game.
+
 ## 0. Conventions / PE mapping
 
 * Image base `0x140000000`. All addresses are **RVAs** unless written as `0x14...` VA.

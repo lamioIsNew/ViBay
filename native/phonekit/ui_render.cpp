@@ -2312,9 +2312,14 @@ struct VibayRenderer::Impl {
                 o.price = p.price;
                 o.quantity = p.default_ammo > 0 ? p.default_ammo : 1;
                 o.button_label = "ENTER   Buy weapon \xE2\x80\x94 " + money(p.price);
-                o.warning = "Weapon is stored in your inventory without equipping (fit 3). Initial grant includes " +
-                            std::to_string(p.default_ammo) + " rounds. Carry limits apply.";
-                o.price_note = "Delivered to inventory " + bullet + " not equipped";
+                if (p.tab == "melee") {
+                    o.warning = "Melee weapon is added to your inventory. Carry limits apply; the payment is refunded automatically if the grant fails.";
+                    o.price_note = "Delivered to your weapon inventory " + bullet + " ready to use";
+                } else {
+                    o.warning = "Weapon is added to your inventory and fills its carry slot. Initial grant includes " +
+                                std::to_string(p.default_ammo) + " rounds. Carry limits apply.";
+                    o.price_note = "Delivered to your weapon inventory " + bullet + " ready to use";
+                }
             }
         } else if (p.kind == "armor") {
             if (s.armor_full) return o;
@@ -2323,7 +2328,7 @@ struct VibayRenderer::Impl {
             o.price = p.price;
             o.quantity = 1;
             o.button_label = "ENTER   Buy armor \xE2\x80\x94 " + money(p.price);
-            o.warning = "Refills all 6 body armor zones to max. Rejected when your armor is already full.";
+            o.warning = "Refills all 6 body armor zones to max. Requires a body armor garment equipped; rejected with no charge when no body armor is worn or armor is already full.";
             o.price_note = "Consumable " + bullet + " 6 body armor zones refilled";
         }
         if (o.valid && s.wallet >= 0 && s.wallet < o.price) {
@@ -2357,14 +2362,17 @@ struct VibayRenderer::Impl {
             if (owned) {
                 if (p.ammo_qty > 0)
                     return "OWNED " + std::string("\xE2\x80\x94") + " this weapon is in your inventory. Buy an ammo pack (" + std::to_string(p.ammo_qty) +
-                           " rounds) for " + money(p.ammo_price) + ". The pack is added to the owned weapon without equipping it.";
+                           " rounds) for " + money(p.ammo_price) + ". The pack adds up to " + std::to_string(p.ammo_qty) +
+                           " rounds to the owned weapon, capped at the game's reserve limit.";
                 return "OWNED " + std::string("\xE2\x80\x94") + " melee weapon in your inventory. Melee weapons do not use ammunition.";
             }
-            return "Stored in your inventory without equipping. First grant includes " + std::to_string(p.default_ammo) +
+            if (p.tab == "melee")
+                return "Melee weapon added to your weapon inventory on purchase. Carry limits: 2 longarms, 2 shortarms and 1 class-1 weapon. On grant failure the payment is refunded automatically.";
+            return "Added to your weapon inventory (fills its carry slot). First grant includes " + std::to_string(p.default_ammo) +
                    " rounds. Carry limits: 2 longarms, 2 shortarms and 1 class-1 weapon. On grant failure the payment is refunded automatically.";
         }
         if (p.kind == "armor") {
-            return std::string("Refills all 6 body armor zones to max (head, torso, arms, legs). Purchase is rejected when your armor is already full; payment is refunded if the refill fails.") +
+            return std::string("Refills all 6 body armor zones to max (head, torso, arms, legs). GTA VI body armor lives in equipped wardrobe armor garments; this refill requires a body armor garment to be equipped, and is rejected with no charge when none is worn or armor is already full.") +
                    (s.armor_full ? " Your armor is currently full." : "");
         }
         if (p.kind == "property") {
@@ -2504,7 +2512,10 @@ struct VibayRenderer::Impl {
             info_row(ix, iy + 104.0f, iw, "Delivery", "Delivered to your location", false);
         } else if (p.kind == "weapon") {
             info_row(ix, iy, iw, "Category", title_case(p.tab_label.empty() ? p.tab : p.tab_label), true);
-            info_row(ix, iy + 52.0f, iw, "Includes", p.default_ammo > 0 ? std::to_string(p.default_ammo) + " rounds on first grant" : "No ammunition", true);
+            info_row(ix, iy + 52.0f, iw, "Includes",
+                     p.tab == "melee" ? std::string("Melee weapon " + bullet + " no ammo required")
+                                      : (p.default_ammo > 0 ? std::to_string(p.default_ammo) + " rounds on first grant" : std::string("No ammunition")),
+                     true);
             info_row(ix, iy + 104.0f, iw, "Ammo pack", p.ammo_qty > 0 ? std::to_string(p.ammo_qty) + " rounds " + std::string("\xE2\x80\x94") + " " + money(p.ammo_price) : "None", false);
         } else if (p.kind == "armor") {
             info_row(ix, iy, iw, "Service", "Full 6-zone body armor refill", true);

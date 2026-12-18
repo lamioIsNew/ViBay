@@ -432,7 +432,7 @@ def verify_static(c: Checker) -> None:
 
     # --- PhoneKit native plugin sources ------------------------------------
     pk_files = [
-        "native/phonekit/probe.cpp",
+        "native/phonekit/phonekit.cpp",
         "native/phonekit/ui_render.cpp",
         "native/phonekit/ui_render.hpp",
         "native/phonekit/ui_preview.cpp",
@@ -443,32 +443,34 @@ def verify_static(c: Checker) -> None:
         p = ROOT / rel
         c.check(p.is_file() and p.stat().st_size > 0, f"PhoneKit source exists: {rel}")
 
-    probe = read_text(ROOT / "native/phonekit/probe.cpp")
+    probe = read_text(ROOT / "native/phonekit/phonekit.cpp")
     for token, label in [
         ("VISE_PLUGIN_ENTRY", "VISE plugin entry point"),
         ("PhoneKit", "plugin name PhoneKit"),
         ("register_hook", "VISE host hook registration"),
         ("subscribe_event", "VISE host event subscription"),
         ("0x02615F50", "GRAPHICS::_ALLOCATE_RENDER_TARGET implementation hook"),
+        ("0x026175A0", "entity render-target update hook"),
         ("0x7661210", "T1 render-target descriptor table lookup"),
         ("t1_find_desc", "T1 descriptor resolver"),
         ("det_alloc_rt", "render-target allocation detour"),
         ("det_update_rt", "entity render-target binding detour"),
-        ("0x00876250", "lazy phone texture creation hook"),
-        ("det_lazy_tex", "lazy texture detour"),
-        ("0x0193DE10", "grcTextureD3D12 init hook"),
-        ("det_tex_init", "texture init detour"),
         ("g_phone_rt_id", "phone render-target id tracking"),
-        ("g_phone_rt_res", "phone render-target resource tracking"),
-        ("inject_ui_draw", "fullscreen UI injection into phone RT"),
-        ("D3DCompile", "shader compilation for fullscreen quad"),
-        ("DrawInstanced", "fullscreen textured draw"),
+        ("overriding phone RT", "phone render-target texture override"),
+        ("0x34BEB0", "game texture creation primitive"),
+        ("0x4FB0380", "game texture release primitive"),
+        ("create_mf_texture_rgba", "RGBA8 UI texture creation"),
+        ("release_mf_texture", "deferred UI texture release"),
+        ("WH_KEYBOARD_LL", "low-level keyboard hook"),
+        ("kb_proc", "keyboard input detour"),
+        ("restored stock phone RT", "stock phone texture restore"),
+        ("no_body_armor", "armor garment requirement rejection"),
         ("ui_catalog.tsv", "native UI catalog asset load"),
         ("ui_render.hpp", "shared native UI renderer header"),
         ("vibay:buy", "emits vibay:buy to Luau store"),
         ("vibay:closed", "emits vibay:closed to Luau UI"),
     ]:
-        c.check(token in probe, f"PhoneKit probe.cpp: {label}")
+        c.check(token in probe, f"PhoneKit phonekit.cpp: {label}")
     for e in ("vibay:open", "vibay:close", "vibay:closed", "vibay:state",
               "vibay:wallet", "vibay:owned", "vibay:txn", "vibay:key"):
         c.check(f'"{e}"' in probe, f"PhoneKit subscribes to {e}")
@@ -491,7 +493,7 @@ def verify_static(c: Checker) -> None:
     native_sources = "\n".join(
         read_text(ROOT / rel)
         for rel in [
-            "native/phonekit/probe.cpp",
+            "native/phonekit/phonekit.cpp",
             "native/phonekit/ui_render.cpp",
             "native/phonekit/ui_render.hpp",
             "native/phonekit/ui_preview.cpp",
@@ -511,10 +513,13 @@ def verify_static(c: Checker) -> None:
         c.check(bad not in native_sources, f"PhoneKit: {label}")
 
     build_cmd = read_text(ROOT / "native/phonekit/build.cmd")
-    c.check("probe.cpp" in build_cmd and "ui_render.cpp" in build_cmd,
-            "PhoneKit build.cmd compiles probe.cpp + ui_render.cpp")
+    c.check("phonekit.cpp" in build_cmd and "ui_render.cpp" in build_cmd,
+            "PhoneKit build.cmd compiles phonekit.cpp + ui_render.cpp")
     c.check("phonekit.asi" in build_cmd, "PhoneKit build.cmd outputs phonekit.asi")
-    c.check("d3dcompiler.lib" in build_cmd, "PhoneKit build.cmd links d3dcompiler.lib")
+    c.check("d2d1.lib" in build_cmd and "dwrite.lib" in build_cmd,
+            "PhoneKit build.cmd links Direct2D/DirectWrite")
+    c.check("d3dcompiler.lib" not in build_cmd,
+            "PhoneKit build.cmd uses the game texture override path (no shader compiler)")
     c.check("..\\third_party\\vise\\include" in build_cmd,
             "PhoneKit build.cmd defaults to vendored VISE include path")
     c.check("VISE-src" not in build_cmd, "PhoneKit build.cmd has no local VISE-src path")
