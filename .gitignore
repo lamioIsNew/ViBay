@@ -1,0 +1,59 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+
+# Logs / temp / local dumps
+*.log
+*.tmp
+*.dmp
+*.crash.log
+tmp/
+temp/
+
+# Game / save / binary artifacts (must never be committed)
+*.rpf
+*.ttpf
+*.dds
+*.exe
+*.dll
+*.asi
+*.pdb
+*.zip
+*.7z
+*.pak
+saves/
+data/
+data-mf-postgame/
+cache*/
+
+# Local agent/private notes, internal tooling, and machine-specific files
+# (must never enter the public repository history)
+AGENTS.md
+AGENT.md
+TODO.md
+rev_report.md
+opencode.json
+mcp/
+docs/SAVE_PROFILE.md
+tools/verify_phase1.py
+
+# Native plugin build artifacts
+native/morefun_plugin/*.obj
+native/morefun_plugin/*.exp
+native/morefun_plugin/*.lib
+native/morefun_plugin/*.map
+native/morefun_plugin/*.pdb
+native/morefun_plugin/*.ilk
+native/morefun_plugin/slotcheck*
+native/morefun_plugin/morefun_test.*
+native/morefun_plugin/target/
+*.obj
+*.ilk
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
