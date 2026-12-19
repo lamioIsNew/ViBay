@@ -90,7 +90,8 @@ local MFProbe = safe_require(function() return require("mf_probe") end, "mf_prob
 local MFEconomy = safe_require(function() return require("mf_economy") end, "mf_economy")
 local MFInternet = safe_require(function() return require("mf_catalog") end, "mf_catalog")
 local MFStore = safe_require(function() return require("mf_store") end, "mf_store")
-local MFUi = safe_require(function() return require("mf_ui") end, "mf_ui")
+local PhoneKit = safe_require(function() return require("phonekit") end, "phonekit")
+local ViBay = safe_require(function() return require("vibay") end, "vibay")
 
 local function mf_log(msg: any): ()
     if type(MFNative) == "table" and type(MFNative.log) == "function" then
@@ -111,36 +112,47 @@ mf_log(
     .. " economy=" .. module_state(MFEconomy)
     .. " catalog=" .. module_state(MFInternet)
     .. " store=" .. module_state(MFStore)
-    .. " ui=" .. module_state(MFUi)
+    .. " phonekit=" .. module_state(PhoneKit)
+    .. " vibay=" .. module_state(ViBay)
 )
 
-local store_ok = false
-if type(MFStore) == "table" and type(MFStore.init) == "function"
+local phonekit_ok = false
+if type(PhoneKit) == "table" and type(PhoneKit.init) == "function"
+    and type(PhoneKit.register_app) == "function" and type(PhoneKit.tick) == "function" then
+    local ok_init, err_init = pcall(PhoneKit.init)
+    if ok_init then
+        phonekit_ok = true
+    else
+        mf_log("[ERR] PhoneKit init failed: " .. tostring(err_init))
+    end
+else
+    mf_log("PhoneKit module disabled (module missing)")
+end
+
+local vibay_ok = false
+if phonekit_ok
+    and type(ViBay) == "table" and type(ViBay.init) == "function" and type(ViBay.tick) == "function"
+    and type(MFStore) == "table" and type(MFStore.init) == "function"
     and type(MFConfig) == "table" and type(MFConfig.store) == "table"
     and type(MFConfig.catalog) == "table" and type(MFConfig.modules) == "table"
     and type(MFConfig.modules.vehicles) == "table" and MFConfig.modules.vehicles.enabled == true
     and type(MFConfig.modules.economy) == "table" and MFConfig.modules.economy.enabled == true
     and type(MFEconomy) == "table" and type(MFEconomy.get_balance) == "function" then
-    local ok_init, err_init = pcall(MFStore.init, MFConfig, MFNative, MFEconomy, MFInternet)
-    if ok_init then
-        store_ok = true
+    local ok_init, res_init = pcall(ViBay.init, {
+        config = MFConfig,
+        native = MFNative,
+        economy = MFEconomy,
+        catalog = MFInternet,
+        store = MFStore,
+        phonekit = PhoneKit,
+    })
+    if ok_init and res_init == true then
+        vibay_ok = true
     else
-        mf_log("[ERR] viBay store init failed: " .. tostring(err_init))
+        mf_log("[ERR] viBay init failed: " .. tostring(res_init))
     end
 else
-    mf_log("viBay store disabled (missing modules or flags off)")
-end
-
-local ui_ok = false
-if store_ok and type(MFUi) == "table" and type(MFUi.init) == "function" then
-    local ok_init, err_init = pcall(MFUi.init, MFConfig, MFStore, MFNative)
-    if ok_init then
-        ui_ok = true
-    else
-        mf_log("[ERR] viBay UI init failed: " .. tostring(err_init))
-    end
-else
-    mf_log("viBay UI disabled (store not ready or module missing)")
+    mf_log("viBay module disabled (missing modules or flags off)")
 end
 
 -- Classify probe readiness without indexing nil / non-table modules.
@@ -185,18 +197,18 @@ local armed = true
 local elapsed_s = 0.0
 
 vise.on_tick(function(dt: number)
-    if store_ok then
-        local ok_tick, err_tick = pcall(MFStore.tick, dt)
-        if not ok_tick then
-            store_ok = false
-            mf_log("[ERR] store tick failed: " .. tostring(err_tick))
+    if phonekit_ok then
+        local ok_pk, err_pk = pcall(PhoneKit.tick, dt)
+        if not ok_pk then
+            phonekit_ok = false
+            mf_log("[ERR] PhoneKit tick failed: " .. tostring(err_pk))
         end
     end
-    if ui_ok then
-        local ok_ui, err_ui = pcall(MFUi.tick, dt)
-        if not ok_ui then
-            ui_ok = false
-            mf_log("[ERR] UI tick failed: " .. tostring(err_ui))
+    if vibay_ok then
+        local ok_vb, err_vb = pcall(ViBay.tick, dt)
+        if not ok_vb then
+            vibay_ok = false
+            mf_log("[ERR] viBay tick failed: " .. tostring(err_vb))
         end
     end
     if not armed then

@@ -39,4 +39,5 @@ if errorlevel 1 exit /b 1
 link /nologo /OUT:"%OUTDIR%\ui_preview.exe" "%OUTDIR%\ui_render.obj" "%OUTDIR%\ui_preview.obj" d2d1.lib dwrite.lib windowscodecs.lib ole32.lib user32.lib gdi32.lib
 if errorlevel 1 exit /b 1
 echo Built %CD%\%OUTDIR%\ui_preview.exe
-echo Run from the repository root: native\phonekit\build\ui_preview\ui_preview.exe
+echo Run from the repository root: native\vibay\build\ui_preview\ui_preview.exe
+

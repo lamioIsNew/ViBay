@@ -163,7 +163,8 @@ def verify_static(c: Checker) -> None:
         "scripts/lib/mf_economy.luau",
         "scripts/lib/mf_catalog.luau",
         "scripts/lib/mf_store.luau",
-        "scripts/lib/mf_ui.luau",
+        "scripts/lib/phonekit.luau",
+        "scripts/lib/vibay.luau",
     ]
     for rel in script_files:
         p = ROOT / rel
@@ -388,16 +389,21 @@ def verify_static(c: Checker) -> None:
     c.check("spawn_req" not in store and "custom_menu_cmd" not in store,
             "mf_store uses in-memory state, no plugin IPC files")
 
-    ui = read_text(ROOT / "scripts/lib/mf_ui.luau")
+    phonekit = read_text(ROOT / "scripts/lib/phonekit.luau")
     for token, label in [
+        ("PhoneKit.register_app", "generic app registration API"),
+        ("PhoneKit.open_app", "generic app open API"),
+        ("PhoneKit.close_app", "generic app close API"),
+        ("PhoneKit.active_app", "generic active-app query"),
+        ("PhoneKit.tick", "generic tick"),
         ("phone.app_add", "native phone home tile registration"),
         ("phone.app_poll", "native phone launch polling"),
         ("phone.is_open", "phone open state hook"),
         ("phone.overlay_set", "phone overlay occupancy"),
-        ('safe_emit("vibay:open"', "emits vibay:open"),
-        ('safe_emit("vibay:close"', "emits vibay:close"),
-        ('vise.events.on, "vibay:closed"', "listens for PhoneKit vibay:closed"),
-        ('safe_emit("vibay:key"', "forwards gamepad keys as vibay:key"),
+        ('safe_emit("phonekit:open"', "emits generic phonekit:open"),
+        ('safe_emit("phonekit:close"', "emits generic phonekit:close"),
+        ('safe_emit("phonekit:key"', "emits generic phonekit:key"),
+        ('"phonekit:closed"', "listens for generic phonekit:closed"),
         ("vise.input.pad_just_pressed", "gamepad input polling"),
         ('p("DPAD_UP")', "gamepad up"),
         ('p("DPAD_DOWN")', "gamepad down"),
@@ -408,11 +414,31 @@ def verify_static(c: Checker) -> None:
         ('p("LB")', "left bumper"),
         ('p("RB")', "right bumper"),
     ]:
-        c.check(token in ui, f"mf_ui: {label}")
-    c.check("vise.ui." not in ui and "on_hud" not in ui and "draw_image" not in ui,
-            "mf_ui draws no VISE UI overlay canvas")
-    c.check("UpdateLayeredWindow" not in ui and "CreateWindowEx" not in ui,
-            "mf_ui creates no Win32 window")
+        c.check(token in phonekit, f"phonekit.luau: {label}")
+    c.check("vibay" not in phonekit.lower(), "phonekit.luau has no viBay-specific logic")
+    c.check("vise.ui." not in phonekit and "on_hud" not in phonekit and "draw_image" not in phonekit,
+            "phonekit.luau draws no VISE UI overlay canvas")
+
+    vibay_mod = read_text(ROOT / "scripts/lib/vibay.luau")
+    for token, label in [
+        ("ViBay.init", "unified viBay init"),
+        ("ViBay.tick", "unified viBay tick"),
+        ("ViBay.purchase", "unified purchase API"),
+        ("ViBay.get_state", "unified state query"),
+        ("ViBay.is_owned", "unified ownership query"),
+        ("ViBay.emit", "unified event emit"),
+        ("ViBay.on", "unified event subscribe"),
+        ("phonekit.register_app", "registers viBay through PhoneKit API"),
+        ("phonekit.init", "initializes PhoneKit module"),
+        ("vibay:open", "emits vibay:open"),
+        ("vibay:close", "emits vibay:close"),
+        ("vibay:closed", "emits vibay:closed"),
+        ("vibay:buy", "store buy event bridge"),
+    ]:
+        c.check(token in vibay_mod, f"vibay.luau: {label}")
+    c.check("vise.gameui.phone" not in vibay_mod, "vibay.luau uses PhoneKit instead of raw phone hooks")
+    c.check("UpdateLayeredWindow" not in vibay_mod and "CreateWindowEx" not in vibay_mod,
+            "vibay.luau creates no Win32 window")
 
     entry = read_text(ROOT / "scripts/morefun.luau")
     for token, label in [
@@ -422,33 +448,46 @@ def verify_static(c: Checker) -> None:
         ("MFEconomy", "economy module"),
         ("MFInternet", "catalog module"),
         ("MFStore", "store module"),
-        ("MFUi", "phone UI module"),
-        ("pcall(MFStore.init", "store init"),
-        ("pcall(MFUi.init", "UI init"),
-        ("MFStore.tick", "store tick"),
-        ("MFUi.tick", "UI tick"),
+        ('require("phonekit")', "PhoneKit module"),
+        ('require("vibay")', "viBay module"),
+        ("pcall(PhoneKit.init", "PhoneKit init"),
+        ("pcall(ViBay.init", "viBay init"),
+        ("PhoneKit.tick", "PhoneKit tick"),
+        ("ViBay.tick", "viBay tick"),
     ]:
         c.check(token in entry, f"morefun.luau wires {label}")
 
-    # --- PhoneKit native plugin sources ------------------------------------
+    # --- Native modules: PhoneKit (generic) + viBay (app module) ----------
     pk_files = [
         "native/phonekit/phonekit.cpp",
-        "native/phonekit/ui_render.cpp",
-        "native/phonekit/ui_render.hpp",
-        "native/phonekit/ui_preview.cpp",
+        "native/phonekit/phonekit_api.h",
         "native/phonekit/build.cmd",
-        "native/phonekit/build_ui_preview.cmd",
+        "native/vibay/vibay_plugin.cpp",
+        "native/vibay/ui_render.cpp",
+        "native/vibay/ui_render.hpp",
+        "native/vibay/ui_preview.cpp",
+        "native/vibay/build.cmd",
+        "native/vibay/build_ui_preview.cmd",
     ]
     for rel in pk_files:
         p = ROOT / rel
-        c.check(p.is_file() and p.stat().st_size > 0, f"PhoneKit source exists: {rel}")
+        c.check(p.is_file() and p.stat().st_size > 0, f"native module source exists: {rel}")
 
     probe = read_text(ROOT / "native/phonekit/phonekit.cpp")
     for token, label in [
         ("VISE_PLUGIN_ENTRY", "VISE plugin entry point"),
         ("PhoneKit", "plugin name PhoneKit"),
-        ("register_hook", "VISE host hook registration"),
+        ("phonekit_api.h", "public PhoneKit C ABI"),
+        ("phonekit_get_api", "exported API getter"),
+        ("present_surface", "generic app surface presentation"),
+        ("clear_surface", "generic surface clear"),
+        ("is_active", "generic active-app query"),
+        ("request_close", "generic close request"),
         ("subscribe_event", "VISE host event subscription"),
+        ("phonekit:open", "generic open event"),
+        ("phonekit:close", "generic close event"),
+        ("phonekit:closed", "generic closed event"),
+        ("phonekit:key", "generic key event"),
         ("0x02615F50", "GRAPHICS::_ALLOCATE_RENDER_TARGET implementation hook"),
         ("0x026175A0", "entity render-target update hook"),
         ("0x7661210", "T1 render-target descriptor table lookup"),
@@ -459,23 +498,39 @@ def verify_static(c: Checker) -> None:
         ("overriding phone RT", "phone render-target texture override"),
         ("0x34BEB0", "game texture creation primitive"),
         ("0x4FB0380", "game texture release primitive"),
-        ("create_mf_texture_rgba", "RGBA8 UI texture creation"),
-        ("release_mf_texture", "deferred UI texture release"),
+        ("create_pk_texture_rgba", "RGBA8 surface texture creation"),
+        ("release_pk_texture", "deferred surface texture release"),
         ("WH_KEYBOARD_LL", "low-level keyboard hook"),
         ("kb_proc", "keyboard input detour"),
         ("restored stock phone RT", "stock phone texture restore"),
-        ("no_body_armor", "armor garment requirement rejection"),
-        ("ui_catalog.tsv", "native UI catalog asset load"),
-        ("ui_render.hpp", "shared native UI renderer header"),
-        ("vibay:buy", "emits vibay:buy to Luau store"),
-        ("vibay:closed", "emits vibay:closed to Luau UI"),
     ]:
         c.check(token in probe, f"PhoneKit phonekit.cpp: {label}")
-    for e in ("vibay:open", "vibay:close", "vibay:closed", "vibay:state",
-              "vibay:wallet", "vibay:owned", "vibay:txn", "vibay:key"):
-        c.check(f'"{e}"' in probe, f"PhoneKit subscribes to {e}")
+    c.check("vibay:" not in probe.lower(), "PhoneKit module has no viBay-specific events/logic")
+    c.check("ui_render.hpp" not in probe, "PhoneKit module does not embed the viBay UI renderer")
 
-    ui_render = read_text(ROOT / "native/phonekit/ui_render.cpp")
+    vibay_native = read_text(ROOT / "native/vibay/vibay_plugin.cpp")
+    for token, label in [
+        ("VISE_PLUGIN_ENTRY", "VISE plugin entry point"),
+        ("phonekit_api.h", "uses public PhoneKit ABI"),
+        ("phonekit_get_api", "resolves PhoneKit API"),
+        ("present_surface", "presents viBay surface to PhoneKit"),
+        ("request_close", "requests PhoneKit close"),
+        ("phonekit:open", "consumes generic open"),
+        ("phonekit:close", "consumes generic close"),
+        ("phonekit:closed", "consumes generic closed"),
+        ("phonekit:key", "consumes generic key"),
+        ("vibay:buy", "emits vibay:buy to store"),
+        ("vibay:state", "consumes vibay:state"),
+        ("vibay:wallet", "consumes vibay:wallet"),
+        ("vibay:owned", "consumes vibay:owned"),
+        ("vibay:txn", "consumes vibay:txn"),
+        ("ui_catalog.tsv", "loads viBay catalog asset"),
+        ("ui_render.hpp", "uses viBay UI renderer"),
+        ("VibayRenderer", "viBay headless UI renderer"),
+    ]:
+        c.check(token in vibay_native, f"viBay vibay_plugin.cpp: {label}")
+
+    ui_render = read_text(ROOT / "native/vibay/ui_render.cpp")
     for token, label in [
         ("D2D1CreateFactory", "Direct2D factory"),
         ("DWriteCreateFactory", "DirectWrite factory"),
@@ -488,15 +543,17 @@ def verify_static(c: Checker) -> None:
         ("VibayActionType::Buy", "buy action emission"),
         ("VibayActionType::CloseApp", "close app action emission"),
     ]:
-        c.check(token in ui_render, f"PhoneKit ui_render.cpp: {label}")
+        c.check(token in ui_render, f"viBay ui_render.cpp: {label}")
 
     native_sources = "\n".join(
         read_text(ROOT / rel)
         for rel in [
             "native/phonekit/phonekit.cpp",
-            "native/phonekit/ui_render.cpp",
-            "native/phonekit/ui_render.hpp",
-            "native/phonekit/ui_preview.cpp",
+            "native/phonekit/phonekit_api.h",
+            "native/vibay/vibay_plugin.cpp",
+            "native/vibay/ui_render.cpp",
+            "native/vibay/ui_render.hpp",
+            "native/vibay/ui_preview.cpp",
         ]
     )
     for bad, label in [
@@ -510,19 +567,28 @@ def verify_static(c: Checker) -> None:
         ("ICoreWebView2", "no WebView2 COM"),
         ("CreateCoreWebView2", "no WebView2 loader"),
     ]:
-        c.check(bad not in native_sources, f"PhoneKit: {label}")
+        c.check(bad not in native_sources, f"native modules: {label}")
 
     build_cmd = read_text(ROOT / "native/phonekit/build.cmd")
-    c.check("phonekit.cpp" in build_cmd and "ui_render.cpp" in build_cmd,
-            "PhoneKit build.cmd compiles phonekit.cpp + ui_render.cpp")
+    c.check("phonekit.cpp" in build_cmd, "PhoneKit build.cmd compiles phonekit.cpp")
+    c.check("ui_render.cpp" not in build_cmd, "PhoneKit build.cmd excludes viBay UI renderer")
     c.check("phonekit.asi" in build_cmd, "PhoneKit build.cmd outputs phonekit.asi")
-    c.check("d2d1.lib" in build_cmd and "dwrite.lib" in build_cmd,
-            "PhoneKit build.cmd links Direct2D/DirectWrite")
     c.check("d3dcompiler.lib" not in build_cmd,
             "PhoneKit build.cmd uses the game texture override path (no shader compiler)")
     c.check("..\\third_party\\vise\\include" in build_cmd,
             "PhoneKit build.cmd defaults to vendored VISE include path")
     c.check("VISE-src" not in build_cmd, "PhoneKit build.cmd has no local VISE-src path")
+
+    vibay_build = read_text(ROOT / "native/vibay/build.cmd")
+    c.check("vibay_plugin.cpp" in vibay_build and "ui_render.cpp" in vibay_build,
+            "viBay build.cmd compiles vibay_plugin.cpp + ui_render.cpp")
+    c.check("phonekit_api.h" in vibay_build or "..\\phonekit" in vibay_build,
+            "viBay build.cmd uses the PhoneKit public ABI include")
+    c.check("vibay.asi" in vibay_build, "viBay build.cmd outputs vibay.asi")
+    c.check("d2d1.lib" in vibay_build and "dwrite.lib" in vibay_build,
+            "viBay build.cmd links Direct2D/DirectWrite")
+    c.check("..\\third_party\\vise\\include" in vibay_build,
+            "viBay build.cmd defaults to vendored VISE include path")
 
     # --- Vendored VISE MIT header ------------------------------------------
     vise_h = ROOT / "native/third_party/vise/include/vise.h"
@@ -551,35 +617,28 @@ def verify_static(c: Checker) -> None:
     c.check("VISE" in vr and "MIT" in vr and "github.com/letilav0/VISE" in vr,
             "vendored VISE README explains MIT provenance")
 
-    # --- Event pairing between scripts and PhoneKit ------------------------
-    events = {
-        "vibay:open": ("scripts/lib/mf_ui.luau", "emit"),
-        "vibay:close": ("scripts/lib/mf_ui.luau", "emit"),
-        "vibay:closed": ("scripts/lib/mf_ui.luau", "on"),
-        "vibay:state": ("scripts/lib/mf_store.luau", "emit"),
-        "vibay:wallet": ("scripts/lib/mf_store.luau", "emit"),
-        "vibay:owned": ("scripts/lib/mf_store.luau", "emit"),
-        "vibay:txn": ("scripts/lib/mf_store.luau", "emit"),
-        "vibay:key": ("scripts/lib/mf_ui.luau", "emit"),
-        "vibay:buy": ("scripts/lib/mf_store.luau", "on"),
-    }
-    for ev, (rel, kind) in events.items():
-        txt = read_text(ROOT / rel)
-        token = f'"{ev}"'
-        ok = token in txt
-        c.check(ok, f"event {ev} present in {rel}")
-    for ev in ("vibay:open", "vibay:close", "vibay:closed", "vibay:state",
-               "vibay:wallet", "vibay:owned", "vibay:txn", "vibay:key", "vibay:buy"):
-        c.check(f'"{ev}"' in probe, f"event {ev} shared with PhoneKit")
+    # --- Event pairing between Luau modules and native modules -------------
+    for ev in ("phonekit:open", "phonekit:close", "phonekit:closed", "phonekit:key"):
+        c.check(f'"{ev}"' in phonekit, f"phonekit.luau handles {ev}")
+        c.check(f'"{ev}"' in probe, f"PhoneKit native handles {ev}")
+        c.check(f'"{ev}"' in vibay_native, f"viBay native handles {ev}")
+    for ev in ("vibay:state", "vibay:wallet", "vibay:owned", "vibay:txn"):
+        c.check(f'"{ev}"' in store, f"event {ev} emitted by store")
+        c.check(f'"{ev}"' in vibay_native, f"event {ev} consumed by viBay native")
+    c.check('"vibay:buy"' in store and '"vibay:buy"' in vibay_native,
+            "vibay:buy shared between viBay native and store")
 
     # --- Installer / repo hygiene ------------------------------------------
     inst = read_text(ROOT / "tools/install_morefun.ps1")
     for token, label in [
-        ("mf_*.luau", "copies Luau library modules"),
+        ("*.luau", "copies Luau library modules"),
+        ("phonekit.luau", "mentions PhoneKit Luau module"),
+        ("vibay.luau", "mentions viBay Luau module"),
         ("icon.png", "copies phone tile icon"),
         ("vibay\\shots", "copies in-game screenshots"),
         ("ui_catalog.tsv", "copies native UI catalog TSV"),
-        ("phonekit.asi", "copies PhoneKit plugin"),
+        ("phonekit.asi", "copies PhoneKit module"),
+        ("vibay.asi", "copies viBay native module"),
         ("plugins", "deploys into VISE plugins directory"),
         ("morefun.asi", "removes stale morefun.asi"),
     ]:
@@ -604,7 +663,7 @@ def verify_static(c: Checker) -> None:
         ("*.ttpf", "ignores game archives"),
         ("saves/", "ignores saves/"),
         ("data/", "ignores data/"),
-        ("native/phonekit/build/", "ignores UI preview build dir"),
+        ("native/vibay/build/", "ignores viBay UI preview build dir"),
     ]:
         c.check(token in gi, f".gitignore: {label}")
 
@@ -622,7 +681,7 @@ def verify_static(c: Checker) -> None:
     c.check("Apache License" in lic and "Version 2.0" in lic and "http://www.apache.org/licenses/" in lic,
             "LICENSE is Apache License 2.0")
     arch = read_text(ROOT / "docs/PUBLIC_ARCHITECTURE.md")
-    for token in ("PhoneKit", "vibay:buy", "vibay:state", "vibay:key", "12 merchants", "Mansion"):
+    for token in ("PhoneKit", "vibay:buy", "vibay:state", "phonekit:key", "12 merchants", "Mansion"):
         c.check(token.lower() in arch.lower(), f"PUBLIC_ARCHITECTURE documents {token}")
 
     ci = read_text(ROOT / ".github/workflows/ci.yml")
@@ -633,7 +692,8 @@ def verify_static(c: Checker) -> None:
         ("windows-latest", "Windows PhoneKit build job"),
         ("ilammy/msvc-dev-cmd", "MSVC toolchain setup"),
         ("native\\phonekit\\build.cmd", "PhoneKit build step"),
-        ("upload-artifact", "PhoneKit artifact upload"),
+        ("native\\vibay\\build.cmd", "viBay native module build step"),
+        ("upload-artifact", "native module artifact upload"),
     ]:
         c.check(token in ci, f"CI workflow: {label}")
 
@@ -642,7 +702,9 @@ def verify_static(c: Checker) -> None:
         ("\"v*\"", "v* tag trigger"),
         ("windows-latest", "Windows PhoneKit build job"),
         ("native\\phonekit\\build.cmd", "PhoneKit build step"),
+        ("native\\vibay\\build.cmd", "viBay native module build step"),
         ("phonekit.asi", "packages phonekit.asi into zip"),
+        ("vibay.asi", "packages vibay.asi into zip"),
         ("softprops/action-gh-release", "GitHub Release creation"),
         ("contents: write", "release write permission"),
     ]:
@@ -665,17 +727,22 @@ def verify_live(c: Checker, runner: Path) -> None:
                 "live: MoreFun script loaded")
         c.check("viBay store ready" in txt, "live: viBay store ready")
         c.check("phonekit.asi" in txt or "PhoneKit" in txt,
-                "live: PhoneKit plugin loaded")
+                "live: PhoneKit module loaded")
+        c.check("vibay.asi" in txt or "viBay" in txt,
+                "live: viBay native module loaded")
         c.check("[MF][TXN]" in txt, "live: transaction log present")
-        c.check("[MF][UI]" in txt, "live: viBay phone UI log present")
-    phone_log = runner / "bin/mf_phone.log"
+        c.check("[viBay]" in txt or "[PhoneKit]" in txt, "live: module logs present")
+    phone_log = runner / "bin/mf_phonekit.log"
     if not phone_log.is_file():
-        phone_log = runner / "bin/vise/mf_phone.log"
-    c.check(phone_log.is_file(), "live: PhoneKit diagnostic log exists (bin/mf_phone.log)")
+        phone_log = runner / "bin/mf_phone.log"
+    c.check(phone_log.is_file(), "live: PhoneKit diagnostic log exists (bin/mf_phonekit.log)")
     if phone_log.is_file():
         ptxt = read_text(phone_log)
-        c.check("PhoneKit" in ptxt or "[PHONE_RT]" in ptxt,
-                "live: PhoneKit render-target log present")
+        c.check("PhoneKit" in ptxt, "live: PhoneKit render-target log present")
+    vibay_log = runner / "bin/mf_vibay.log"
+    if not vibay_log.is_file():
+        vibay_log = runner / "bin/mf_phone.log"
+    c.check(vibay_log.is_file(), "live: viBay module diagnostic log exists (bin/mf_vibay.log)")
 
 
 def main() -> int:

@@ -49,6 +49,8 @@ native/phonekit/*.ilk
 native/phonekit/slotcheck*
 native/phonekit/morefun_test.*
 native/phonekit/build/
+native/vibay/build/
+native/vibay/target/
 native/phonekit/target/
 *.obj
 *.ilk

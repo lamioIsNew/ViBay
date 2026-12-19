@@ -50,10 +50,22 @@ jobs:
           if (-not (Test-Path "native\phonekit\phonekit.asi")) { throw "phonekit.asi was not built" }
           Get-Item "native\phonekit\phonekit.asi" | Format-List Name,Length
 
-      - name: Build UI preview and run self-tests
+      - name: Build viBay native module
         shell: pwsh
         run: |
-          cmd /c native\phonekit\build_ui_preview.cmd 2>&1 | Tee-Object -FilePath preview-build.log
+          cmd /c native\vibay\build.cmd
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify viBay module output
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "native\vibay\vibay.asi")) { throw "vibay.asi was not built" }
+          Get-Item "native\vibay\vibay.asi" | Format-List Name,Length
+
+      - name: Build viBay UI preview and run self-tests
+        shell: pwsh
+        run: |
+          cmd /c native\vibay\build_ui_preview.cmd 2>&1 | Tee-Object -FilePath preview-build.log
           $buildExit = $LASTEXITCODE
           if ($buildExit -ne 0) {
             if ($env:GITHUB_STEP_SUMMARY) {
@@ -61,7 +73,7 @@ jobs:
             }
             exit $buildExit
           }
-          & native\phonekit\build\ui_preview\ui_preview.exe --selftest-only 2>&1 | Tee-Object -FilePath preview-selftest.log
+          & native\vibay\build\ui_preview\ui_preview.exe --selftest-only 2>&1 | Tee-Object -FilePath preview-selftest.log
           $testExit = $LASTEXITCODE
           if ($testExit -ne 0) {
             if ($env:GITHUB_STEP_SUMMARY) {
@@ -70,9 +82,11 @@ jobs:
             exit $testExit
           }
 
-      - name: Upload PhoneKit plugin
+      - name: Upload native modules
         uses: actions/upload-artifact@v4
         with:
-          name: phonekit-windows-x64
-          path: native/phonekit/phonekit.asi
+          name: vibay-native-windows-x64
+          path: |
+            native/phonekit/phonekit.asi
+            native/vibay/vibay.asi
           if-no-files-found: error

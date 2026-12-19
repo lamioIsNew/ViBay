@@ -2,7 +2,7 @@
 
 **viBay** is an in-game phone shopping platform mod for **GTA VI** (Xbox GDK 1.0.2.1), built on the **VISE** modding framework. It turns the in-game phone into a GTA V "Internet"-style multi-merchant marketplace — vehicles, weapons and ammunition, armor refills, and properties/businesses — opened from a viBay tile on the phone home screen. It uses only existing base-game assets and natives; there is no external window, no separate process, and no WebView.
 
-> **Project status: feature-complete prototype, live-tested on GTA VI 1.0.2.1.** The Luau mod contains the full multi-merchant catalog (12 merchants, 331 products; mansions excluded), vehicle/weapon/ammo/armor/property flows, and the phone tile/event bridge. The **PhoneKit** native hotfix (`native/phonekit/`, built as `phonekit.asi`) renders the viBay UI inside the game's own 512x512 phone render target by overriding the phone render-target texture with the headless Direct2D UI; navigation and live purchases were exercised in-game through the phone screen. The earlier standalone-window, layered-overlay, and calibrated VISE canvas prototypes are rejected and removed.
+> **Project status: feature-complete prototype, live-tested on GTA VI 1.0.2.1.** The Luau mod contains the full multi-merchant catalog (12 merchants, 331 products; mansions excluded), vehicle/weapon/ammo/armor/property flows, and the phone tile/event bridge. The generic **PhoneKit** native module (`native/phonekit/`, built as `phonekit.asi`, public C ABI in `phonekit_api.h`) owns the in-game phone surface/input/event bridge; the **viBay** module (`native/vibay/`, built as `vibay.asi`, plus `scripts/lib/vibay.luau` and `scripts/lib/phonekit.luau`) builds its headless Direct2D UI and marketplace logic on top of PhoneKit. The UI is displayed inside the game's own phone render target by overriding the phone render-target texture; navigation and live purchases were exercised in-game through the phone screen. The earlier standalone-window, layered-overlay, and calibrated VISE canvas prototypes are rejected and removed.
 
 ---
 
@@ -27,19 +27,20 @@ Live validation was performed on an isolated test save with temporary test disco
 - Legally owned **GTA VI** Xbox GDK **1.0.2.1** — no game files are included in this repository.
 - **larp-more-better v0.6.3** or **VODKA v0.7.7** (Windows).
 - **VISE 0.8.0+** installed into the runner.
-- To build PhoneKit locally: Visual Studio Build Tools with the Windows SDK (C++20, x64). The VISE public header is vendored under `native/third_party/vise/include` (MIT license), so no separate VISE source checkout is needed.
+- To build the native modules locally: Visual Studio Build Tools with the Windows SDK (C++20, x64). The VISE public header is vendored under `native/third_party/vise/include` (MIT license), so no separate VISE source checkout is needed.
 - PowerShell (for the installer); Python 3 (optional, for verification).
 
 ## Install
 
 1. Install VISE 0.8.0+ into your runner (for larp-more-better v0.6.3, VISE lives beside `larp.exe` in `bin/`).
-2. Build the PhoneKit native plugin from an **x64 Native Tools Command Prompt** (or any shell where MSVC `cl`/`link` are on `PATH`):
+2. Build the native modules from an **x64 Native Tools Command Prompt** (or any shell where MSVC `cl`/`link` are on `PATH`):
 
    ```bat
    native\phonekit\build.cmd
+   native\vibay\build.cmd
    ```
 
-   This produces `native\phonekit\phonekit.asi`. The build uses the vendored `native\third_party\vise\include\vise.h`; set `VISE_SDK_INCLUDE` if you want to build against another VISE SDK include directory. Prebuilt Windows release zips also include `phonekit.asi`.
+   This produces `native\phonekit\phonekit.asi` (generic PhoneKit module) and `native\vibay\vibay.asi` (viBay native module using `phonekit_api.h`). Both builds use the vendored `native\third_party\vise\include\vise.h`; set `VISE_SDK_INCLUDE` if you want to build against another VISE SDK include directory. Prebuilt Windows release zips also include both plugins.
 3. From this repository run:
 
    ```powershell
@@ -47,11 +48,12 @@ Live validation was performed on an isolated test save with temporary test disco
    ```
 
    The installer copies:
-   - `scripts\morefun.luau` and `scripts\lib\mf_*.luau` into `<vise>\scripts\`
+   - `scripts\morefun.luau` and `scripts\lib\*.luau` (PhoneKit module, viBay module, and viBay internals) into `<vise>\scripts\`
    - `viBay\icon.png` into `<vise>\scripts\vibay\icon.png`
    - `viBay\screenshots\*.png` into `<vise>\scripts\vibay\shots\`
    - `viBay\ui_catalog.tsv` into `<vise>\scripts\vibay\ui_catalog.tsv`
    - `native\phonekit\phonekit.asi` into `<vise>\plugins\phonekit.asi`
+   - `native\vibay\vibay.asi` into `<vise>\plugins\vibay.asi`
 
    It also removes any stale `morefun.asi` or old external `viBay.exe` left by earlier prototypes.
 4. Launch the runner and check `vise.log` for:
@@ -63,7 +65,7 @@ Live validation was performed on an isolated test save with temporary test disco
    [MF][UI] phone tile tracked id=...
    ```
 
-   PhoneKit diagnostics are written to `<runner>\bin\mf_phone.log` (phone render-target discovery and UI injection).
+   Module diagnostics are written to `<runner>\bin\mf_phonekit.log` (phone surface/input/events) and `<runner>\bin\mf_vibay.log` (viBay UI renderer/store bridge).
 5. Open the in-game phone (`Up`), select the **viBay** tile, and press `ENTER` / gamepad `A`.
 
 ## Controls
@@ -75,7 +77,7 @@ Live validation was performed on an isolated test save with temporary test disco
 | Back / cancel / close viBay app (phone stays open) | `BACKSPACE` | B |
 | Open phone | `Up` | D-pad up |
 
-Keyboard input while viBay is open is captured by PhoneKit; gamepad input is polled by `mf_ui.luau` and forwarded to PhoneKit as `vibay:key` events.
+Keyboard input while a PhoneKit app is open is captured by the PhoneKit native module and emitted as generic `phonekit:key` events; gamepad input is polled by `phonekit.luau` and emitted as `phonekit:key`. `viBay` consumes these events through its native module.
 
 ## viBay experience
 
@@ -108,7 +110,7 @@ Totals: **213 vehicles, 78 weapons, 1 armor refill, 39 properties** (331 product
 
 ### Purchase flow
 
-1. Purchase requests arrive from PhoneKit as `vibay:buy` events (or `MFStore.queue_purchase`); the store validates the product, phone/app state and wallet balance.
+1. Purchase requests arrive as `vibay:buy` events from the viBay native module (or `ViBay.purchase` / `MFStore.queue_purchase`); the store validates the product, phone/app state and wallet balance.
 2. **Vehicles**: `STREAMING::REQUEST_MODEL` → wait `HAS_MODEL_LOADED` → `VISE::_CREATE_VEHICLE` (queue busy retried) → ownership claim → inventory spend → balance re-read (~0.25 s) must equal `old - price`. Ownership flags are applied immediately for nearby cars and on entry for aircraft; owned aircraft inside the Vice City International Airport boundary suppress restricted-area incidents via `LAW::_DISABLE_INCIDENTS_THIS_FRAME`.
 3. **Weapons**: reject if already owned, grant with `VISE::_GIVE_ITEM_TO_PED` using fit 2 (swap/remove, verified live; fit 3 accepted but did not deliver), confirm with `WEAPON::HAS_PED_GOT_WEAPON`, apply default ammo, then spend and verify. **Ammo packs** add rounds with `SET_PED_AMMO_BY_TYPE` after verifying ownership, re-read ammo, and reject as `ammo_full` when the reserve is already at max. **Armor** checks the six body-armor zones first (on 1.0.2.1 these only exist while a body armor garment is equipped), rejects as `no_body_armor` with no charge when none is equipped, refills each zone via `PED::_FORCE_SET_PED_ARMOUR_ON_BODY_PART`, and requires the armor total to increase before spending.
 4. **Properties**: spend, verify balance, then record ownership in the mod-side `ViBayLedger` save blob via `vise.gameui.save_get` / `save_set`. These are ledger ownerships only; no game-native property ownership is claimed.
@@ -116,16 +118,21 @@ Totals: **213 vehicles, 78 weapons, 1 armor refill, 39 properties** (331 product
 
 **Known limitation**: if a spend or balance verification fails after a vehicle/weapon/armor/property effect has already happened, the store reports failure but does not yet implement an automatic refund/rollback path. Transactions are single-flight and must be initiated while the phone app is open.
 
-## PhoneKit native renderer
+## PhoneKit and viBay modules
 
-`native/phonekit/` contains the PhoneKit native hotfix plugin, produced as `phonekit.asi`:
+**PhoneKit** (`native/phonekit/`, `phonekit.asi`) is an app-agnostic phone module:
 
-- **Phone render target**: registers hooks through VISE host `register_hook` for the game's `GRAPHICS::_ALLOCATE_RENDER_TARGET` implementation (`0x02615F50`) and `_UPDATE_RENDER_TARGET_ON_ENTITY` (`0x026175A0`) to track the 512x512 format `0x1c` phone render-target id and resolve its T1 descriptor through the table at image offset `0x7661210` (`t1_find_desc`).
-- **Texture override**: while the viBay app is open, PhoneKit swaps the descriptor's texture/view pointers (+0x40/+0x50) with a freshly created RGBA8 game texture holding the rendered UI (game texture create/release primitives at RVAs `0x34BEB0` / `0xCC2840` / `0x4FB0380`, under the game UI lock); the game's phone script samples it through its normal 3D phone render path. On app close the stock texture/view is restored and the temporary texture is released after a delay. No DX12 command-list hooking or shader injection is used.
-- **UI renderer** (`ui_render.cpp/.hpp`): headless Direct2D 1.0 + DirectWrite + WIC renderer for the 864x1536 portrait layout; draws the directory, merchant pages, search keyboard, detail/confirm sheets and owned screen into a BGRA pixel buffer. It loads `scripts/vibay/ui_catalog.tsv` (with JSON fallback) and the icon/screenshots. No Win32 window, no WebView.
-- **Input/events**: low-level keyboard hook while the app is open (arrows, `ENTER`, `BACKSPACE`; live-tested in the phone); gamepad keys arrive from Luau as `vibay:key`. Emits `vibay:buy` and `vibay:closed`; subscribes to `vibay:open`, `vibay:close`, `vibay:closed`, `vibay:state`, `vibay:wallet`, `vibay:owned`, `vibay:txn`, `vibay:key`.
-- Diagnostics are written to `<runner>\bin\mf_phone.log` (phone RT allocation/binding, texture override, stock restore). The plugin is built as `phonekit.asi` (VISE name `PhoneKit`).
-- `build_ui_preview.cmd` builds the offline `ui_preview.exe` tool that renders the same UI to PNG and runs self-tests (used by CI).
+- **Public ABI**: `phonekit_api.h` exported as `phonekit_get_api()` (`present_surface`, `clear_surface`, `is_active`, `request_close`, `get_surface_size`, `get_active_app`).
+- **Generic events**: `phonekit:open`, `phonekit:close`, `phonekit:closed`, `phonekit:key` with `{ app = "<id>", ... }` payloads.
+- **Phone render target**: hooks `GRAPHICS::_ALLOCATE_RENDER_TARGET` (`0x02615F50`) and `_UPDATE_RENDER_TARGET_ON_ENTITY` (`0x026175A0`) via VISE `register_hook`, resolves the 512x512 `0x1c` RT through the T1 table (`0x7661210`), and while an app is active swaps the descriptor texture/view (+0x40/+0x50) with a game RGBA8 texture containing the app's presented surface (create/make-view/release RVAs `0x34BEB0` / `0xCC2840` / `0x4FB0380`); restores the stock texture/view on close and retires temporary textures after a delay. No DX12 command-list hooks or shader injection.
+- **Input**: low-level keyboard hook while an app is active; emits generic `phonekit:key` events. Diagnostics: `<runner>\bin\mf_phonekit.log`.
+
+**viBay** (`native/vibay/` + `scripts/lib/vibay.luau`) is the marketplace module on top of PhoneKit:
+
+- **Native module** (`vibay.asi`, `vibay_plugin.cpp`): resolves the PhoneKit ABI, renders the viBay headless UI (`ui_render.cpp/.hpp`: Direct2D 1.0 + DirectWrite + WIC, 864x1536 logical layout, catalog/assets from `scripts/vibay/`) and presents the BGRA surface to PhoneKit as app `vibay`; handles generic `phonekit:*` lifecycle/input plus store events. No Win32 window, no WebView.
+- **Luau modules**: `scripts/lib/phonekit.luau` is the generic tile/launch/gamepad/event bridge (`PhoneKit.register_app/open_app/close_app/tick`); `scripts/lib/vibay.luau` exposes the unified viBay API (`ViBay.init/tick/purchase/get_state/is_owned/emit/on`) and registers the `vibay` app via PhoneKit.
+- **Diagnostics**: `<runner>\bin\mf_vibay.log`.
+- `native/vibay/build_ui_preview.cmd` builds the offline `ui_preview.exe` tool that renders the same viBay UI to PNG and runs self-tests (used by CI).
 
 ## Verification
 
@@ -156,7 +163,8 @@ scripts/
   lib/mf_probe.luau        Read-only Phase 1 diagnostics
   lib/mf_economy.luau      Wallet snapshot and inventory-based deduction
   lib/mf_store.luau        Multi-kind purchase state machine, ownership, ledger, airport access
-  lib/mf_ui.luau           viBay phone tile, launch polling, gamepad forwarding, events
+  lib/phonekit.luau        Generic PhoneKit Luau module (tile/launch/gamepad/events, unified API)
+  lib/vibay.luau           Unified viBay module interface (init/tick/purchase/get_state/events)
   vibay/ui_catalog.tsv     Copy of native UI catalog TSV for installation
 viBay/
   internet_catalog_draft.json  Authoritative 12-merchant / 331-product catalog
@@ -165,7 +173,8 @@ viBay/
   icon.png                 Phone tile icon
   screenshots/*.png        18 in-game vehicle screenshots
 native/
-  phonekit/                PhoneKit plugin sources (phonekit.cpp, ui_render.cpp/.hpp), build scripts
+  phonekit/                Generic PhoneKit module (phonekit.cpp, phonekit_api.h), build script
+  vibay/                   viBay native module (vibay_plugin.cpp, ui_render.cpp/.hpp, ui_preview.cpp), build scripts
   third_party/vise/        Vendored VISE public header (MIT) + LICENSE/README
 tools/
   install_morefun.ps1      Installs scripts, assets and phonekit.asi into a VISE runner

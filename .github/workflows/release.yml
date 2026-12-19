@@ -20,23 +20,32 @@ jobs:
         with:
           arch: x64
 
-      - name: Build PhoneKit plugin
+      - name: Build PhoneKit module
         shell: pwsh
         run: |
           cmd /c native\phonekit\build.cmd
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Verify PhoneKit output
+      - name: Build viBay native module
+        shell: pwsh
+        run: |
+          cmd /c native\vibay\build.cmd
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify native module outputs
         shell: pwsh
         run: |
           if (-not (Test-Path "native\phonekit\phonekit.asi")) { throw "phonekit.asi was not built" }
-          Get-Item "native\phonekit\phonekit.asi" | Format-List Name,Length
+          if (-not (Test-Path "native\vibay\vibay.asi")) { throw "vibay.asi was not built" }
+          Get-Item "native\phonekit\phonekit.asi", "native\vibay\vibay.asi" | Format-List Name,Length
 
-      - name: Upload PhoneKit plugin
+      - name: Upload native modules
         uses: actions/upload-artifact@v4
         with:
-          name: phonekit-windows-x64
-          path: native/phonekit/phonekit.asi
+          name: vibay-native-windows-x64
+          path: |
+            native/phonekit/phonekit.asi
+            native/vibay/vibay.asi
           if-no-files-found: error
 
   release:
@@ -53,8 +62,8 @@ jobs:
       - name: Download PhoneKit plugin
         uses: actions/download-artifact@v4
         with:
-          name: phonekit-windows-x64
-          path: dist/phonekit
+          name: vibay-native-windows-x64
+          path: dist/native-modules
 
       - name: Package repository files and PhoneKit plugin
         shell: bash
@@ -70,16 +79,21 @@ jobs:
           tag = os.environ["GITHUB_REF_NAME"]
           prefix = f"ViBay-{tag}"
           zip_path = pathlib.Path(f"{prefix}.zip")
-          plugin = pathlib.Path("dist/phonekit/phonekit.asi")
-          if not plugin.is_file():
-              raise SystemExit(f"missing built plugin: {plugin}")
+          modules = [
+              (pathlib.Path("dist/native-modules/phonekit.asi"), "native/phonekit/phonekit.asi"),
+              (pathlib.Path("dist/native-modules/vibay.asi"), "native/vibay/vibay.asi"),
+          ]
+          for src, _ in modules:
+              if not src.is_file():
+                  raise SystemExit(f"missing built module: {src}")
           with zipfile.ZipFile(zip_path, "a", zipfile.ZIP_DEFLATED) as zf:
-              zf.write(plugin, f"{prefix}/native/phonekit/phonekit.asi")
+              for src, rel in modules:
+                  zf.write(src, f"{prefix}/{rel}")
           with zipfile.ZipFile(zip_path) as zf:
               names = set(zf.namelist())
-          expected = f"{prefix}/native/phonekit/phonekit.asi"
-          if expected not in names:
-              raise SystemExit("phonekit.asi missing from release archive")
+          for _, rel in modules:
+              if f"{prefix}/{rel}" not in names:
+                  raise SystemExit(f"{rel} missing from release archive")
           print(f"packaged {zip_path} ({zip_path.stat().st_size} bytes, {len(names)} entries)")
           PY
           unzip -l "ViBay-${TAG}.zip" | tail -n 5
