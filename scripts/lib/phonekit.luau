@@ -284,11 +284,14 @@ function PhoneKit.tick(dt: number): ()
         step = 0.25
     end
     local phone = vise.gameui.phone
+    local phone_open = phone.is_open()
 
-    -- Register home-screen tiles (retry until GameUI has the phone ready).
+    -- Register home-screen tiles only while the phone grid is open. Calling app_add while the
+    -- phone is closed returns a numeric id with "pending fill=closed" but the tile never lands,
+    -- which made the viBay app entry disappear after a script hot-reload.
     for i = 1, #S.order do
         local app = S.apps[S.order[i]]
-        if app ~= nil and app.tile_id == nil then
+        if app ~= nil and app.tile_id == nil and phone_open then
             app.tile_retry -= step
             if app.icon_key == nil and app.icon ~= nil then
                 local key, kreason = vise.gameui.picture_load(app.icon)
@@ -315,15 +318,21 @@ function PhoneKit.tick(dt: number): ()
         end
     end
 
-    local phone_open = phone.is_open()
-
     -- Consume tile launches.
     for i = 1, #S.order do
         local app = S.apps[S.order[i]]
         if app ~= nil and app.tile_id ~= nil and S.active_id == nil then
             local okp, count = pcall(phone.app_poll, app.tile_id)
-            if okp and type(count) == "number" and count > 0 then
-                open_local(app, "tile")
+            if okp and type(count) == "number" then
+                if app.poll_baseline == nil then
+                    -- First poll after registering the tile reports the registration/focus count;
+                    -- treat it as the baseline so viBay does not auto-open or reopen after Ctrl-close.
+                    app.poll_baseline = count
+                    app.last_poll_count = count
+                elseif count > app.last_poll_count then
+                    app.last_poll_count = count
+                    open_local(app, "tile")
+                end
             end
         end
     end
