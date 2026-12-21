@@ -1207,21 +1207,26 @@ struct VibayRenderer::Impl {
         int key = px * 16 + (bold ? 1 : 0) + (display ? 8 : 0);
         auto it = formats.find(key);
         if (it != formats.end()) return it->second;
+        // In-phone readability without changing the game's upscaler settings: the phone
+        // glass is only ~150 px wide at 1280x720, so the original 14-24 px logical text
+        // collapsed to 3-6 screen pixels. Scale all text formats up inside the fixed
+        // 864x1536 layout (rects clip/trim) while PhoneKit renders the surface at 1024px.
+        const float font_px = (float)px * 1.42f;
         IDWriteTextFormat* f = nullptr;
         HRESULT hr = dwrite->CreateTextFormat(display ? L"Bahnschrift" : L"Segoe UI", nullptr,
                                               bold ? DWRITE_FONT_WEIGHT_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
-                                              DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, (float)px, L"en-us", &f);
+                                              DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, font_px, L"en-us", &f);
         if (FAILED(hr) || !f) {
             hr = dwrite->CreateTextFormat(L"Segoe UI", nullptr, bold ? DWRITE_FONT_WEIGHT_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
-                                          DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, (float)px, L"en-us", &f);
+                                          DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, font_px, L"en-us", &f);
             if (FAILED(hr) || !f) return nullptr;
         }
         f->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
         f->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
         if (display) {
-            f->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, px * 1.07f, px * 0.90f);
+            f->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, font_px * 1.07f, font_px * 0.90f);
         } else {
-            f->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, px * 1.26f, px * 0.96f);
+            f->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, font_px * 1.26f, font_px * 0.96f);
         }
         formats[key] = f;
         return f;

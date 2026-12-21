@@ -26,7 +26,7 @@
 #include <vector>
 
 static const char* const kVibayAppId = "vibay";
-static const int kVibaySurfaceSize = 512; // logical 864x1536 UI is rendered into this square surface
+static const int kVibaySurfaceSize = 1024; // 2x surface for sharper in-phone text (logical 864x1536 UI rendered into 1024x1024); requires the split PhoneKit surface texture path
 
 // ---------------------------------------------------------------------------
 // Logging (<runner>\bin\mf_vibay.log)
