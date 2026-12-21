@@ -461,7 +461,16 @@ local function apply_owned_flags(handle: string, veh: any, seq: number, req_id: 
     pcall(vise.native.call, "VEHICLE::SET_VEHICLE_IS_WANTED", "h,b->", handle, false)
     pcall(vise.native.call, "VEHICLE::SET_VEHICLE_INFLUENCES_WANTED_LEVEL", "h,b->", handle, false)
     pcall(vise.native.call, "VEHICLE::SET_VEHICLE_NOT_STEALABLE_AMBIENTLY", "h,b->", handle, true)
+    -- Delivery condition: normal cars 90-100% health (no cosmetic damage); 1% bait car appears good on viBay
+    -- but is delivered at 20% health / 80% damage.
+    local bait = math.random(1, 100) == 1
+    local health_pct = if bait then 0.20 else (0.90 + math.random(0, 10) / 100.0)
+    pcall(vise.native.call, "VEHICLE::SET_VEHICLE_BODY_HEALTH", "h,f32->", handle, 1000.0 * health_pct)
+    pcall(vise.native.call, "VEHICLE::SET_VEHICLE_ENGINE_HEALTH", "h,f32->", handle, 1000.0 * health_pct)
+    -- Automatic keys: unlock doors for the new owner (no break-in needed).
+    pcall(vise.native.call, "VEHICLE::SET_VEHICLE_DOORS_LOCKED", "h,i32->", handle, 1)
     local okS, stolen = pcall(vise.native.call, "VEHICLE::IS_VEHICLE_STOLEN", "h->b", handle)
+    log_txn(string.format("seq=%d delivery_condition bait=%s health_pct=%.0f keys=auto doors=unlocked", seq, tostring(bait), health_pct * 100.0))
     log_txn(string.format(
         "seq=%d req=%d owned_vehicle=%s stolen=%s via=%s",
         seq, req_id, tostring(veh.id), tostring(if okS then stolen else "read_failed"), source
@@ -1188,6 +1197,11 @@ local function finish_verify_success(p: any, ped: any): ()
         end
         save_ledger()
         emit_owned_item("vehicle", pid)
+        -- MapKit-style destination: point the GPS route at the pickup point (within 1 mile).
+        if type(p.spawn) == "table" and type(p.spawn.x) == "number" and type(p.spawn.y) == "number" and type(p.spawn.z) == "number" then
+            pcall(vise.native.call, "HUD::_SET_NEW_WAYPOINT_AT_COORD", "f32,f32,f32,i32->", p.spawn.x, p.spawn.y, p.spawn.z, 0)
+            log_txn(string.format("seq=%d pickup_point=%.1f,%.1f,%.1f gps_destination=set", p.seq, p.spawn.x, p.spawn.y, p.spawn.z))
+        end
     elseif kind == "weapon" then
         if p.mode == "buy" then
             add_owned_weapon(pid)

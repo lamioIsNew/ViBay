@@ -37,7 +37,8 @@ local MFConfig = {
         menu_id = "morefun",
         currency_item = 0x7C407083,
         pathset_wallet = 0x96F2DE61,
-        spawn_offset_m = 7.0,
+        -- Pickup point within 1 mile of the player (vehicle is handed over at this point).
+        spawn_offset_m = 75.0,
         max_balance_entries = 8,
         sync_interval_s = 0.25,
         pending_timeout_s = 12.0,

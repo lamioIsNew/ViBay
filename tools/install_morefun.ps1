@@ -70,7 +70,7 @@ if (Test-Path $plugins) {
 
 Write-Host "viBay (PhoneKit module + viBay module) installed into $vise"
 Write-Host "  modules: $scripts\lib (phonekit.luau, vibay.luau, mf_*.luau)"
-Write-Host "  assets : $(Join-Path $scripts 'vibay') (icon, 18 in-game screenshots, ui_catalog.tsv)"
+Write-Host "  assets : $(Join-Path $scripts 'vibay') (icon, 331 product images (18 in-game shots + generated art), ui_catalog.tsv)"
 Write-Host "  plugins: $(Join-Path $plugins 'phonekit.asi') + $(Join-Path $plugins 'vibay.asi')"
 Write-Host ""
 Write-Host "Start the game through the runner (VISE 0.8.0+)."

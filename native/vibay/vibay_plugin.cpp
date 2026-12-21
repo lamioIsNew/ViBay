@@ -280,9 +280,10 @@ static void update_ui_state_from_event(const std::string& name, const std::strin
         if (!is_vibay_payload(payload)) return;
         std::string k;
         if (!json_get_string(payload, "key", k)) return;
-        if (k == "r") {
-            // R is the in-app exit key: close viBay back to the phone home screen
-            // from any viBay screen (Home, Merchant, Detail, Confirm, Search, Owned).
+        if (k == "exit") {
+            // Game-mapped exit key (PhoneKit resolves it from the launcher bindings,
+            // e.g. Ctrl in Larp-City). Close viBay back to the phone home screen from
+            // any viBay screen.
             if (g_ui_state.app_open) {
                 g_ui_state.app_open = false;
                 g_ui_status.clear();

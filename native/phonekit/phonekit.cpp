@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <cctype>
 #include <deque>
 #include <mutex>
 #include <string>
@@ -372,9 +373,104 @@ static const char* map_vk_to_key(DWORD vk) {
         case VK_RIGHT: return "right";
         case VK_RETURN: return "enter";
         case VK_BACK: return "back";
-        case 'R': return "r"; // app exit key (e.g. viBay closes back to the phone home screen)
         default: return nullptr;
     }
+}
+
+// Exit/back key is read from the launcher's bindings.ini (the game's B / cancel
+// button, e.g. "B = Ctrl, Backspace" in Larp-City). Different launchers map it
+// differently, so it must never be hardcoded to one physical key.
+static std::vector<DWORD> g_exit_vks;
+
+static void add_exit_vk(DWORD vk) {
+    for (DWORD v : g_exit_vks) if (v == vk) return;
+    g_exit_vks.push_back(vk);
+}
+
+static DWORD binding_name_to_vk(std::string name) {
+    for (char& c : name) c = (char)tolower((unsigned char)c);
+    size_t a = 0, b = name.size();
+    while (a < b && (name[a] == ' ' || name[a] == '\t')) ++a;
+    while (b > a && (name[b - 1] == ' ' || name[b - 1] == '\t' || name[b - 1] == '\r' || name[b - 1] == '\n')) --b;
+    name = name.substr(a, b - a);
+    if (name == "ctrl" || name == "control") { add_exit_vk(VK_CONTROL); add_exit_vk(VK_LCONTROL); add_exit_vk(VK_RCONTROL); return VK_CONTROL; }
+    if (name == "backspace" || name == "back") return VK_BACK;
+    if (name == "esc" || name == "escape") return VK_ESCAPE;
+    if (name == "enter" || name == "return") return VK_RETURN;
+    if (name == "space") return VK_SPACE;
+    if (name == "tab") return VK_TAB;
+    if (name == "shift") return VK_SHIFT;
+    if (name == "alt") return VK_MENU;
+    if (name == "up") return VK_UP;
+    if (name == "down") return VK_DOWN;
+    if (name == "left") return VK_LEFT;
+    if (name == "right") return VK_RIGHT;
+    if (name == "delete" || name == "del") return VK_DELETE;
+    if (name == "insert") return VK_INSERT;
+    if (name == "home") return VK_HOME;
+    if (name == "end") return VK_END;
+    if (name == "pageup") return VK_PRIOR;
+    if (name == "pagedown") return VK_NEXT;
+    if (name.size() == 1) {
+        char c = name[0];
+        if (c >= 'a' && c <= 'z') return (DWORD)toupper((unsigned char)c);
+        if (c >= '0' && c <= '9') return (DWORD)c;
+    }
+    if (name.size() >= 2 && name[0] == 'f' && isdigit((unsigned char)name[1])) {
+        int n = atoi(name.c_str() + 1);
+        if (n >= 1 && n <= 24) return (DWORD)(VK_F1 + n - 1);
+    }
+    return 0;
+}
+
+static void load_exit_keys_from_bindings() {
+    g_exit_vks.clear();
+    std::wstring path = g_bin_dir + L"\\..\\bindings.ini";
+    FILE* f = _wfopen(path.c_str(), L"r");
+    if (f) {
+        char line[512];
+        while (fgets(line, sizeof(line), f)) {
+            char* s = line;
+            while (*s == ' ' || *s == '\t') ++s;
+            if (*s == '#' || *s == ';' || *s == '[' || *s == 0) continue;
+            if (!((s[0] == 'B' || s[0] == 'b') && (s[1] == ' ' || s[1] == '\t'))) continue;
+            char* eq = strchr(s, '=');
+            if (!eq) continue;
+            char* hash = strchr(eq, '#');
+            if (hash) *hash = 0;
+            char* tok = eq + 1;
+            while (tok && *tok) {
+                char* comma = strchr(tok, ',');
+                if (comma) *comma = 0;
+                std::string part(tok);
+                if (part.find("none") == std::string::npos) {
+                    DWORD vk = binding_name_to_vk(part);
+                    if (vk) add_exit_vk(vk);
+                }
+                tok = comma ? comma + 1 : nullptr;
+            }
+            break;
+        }
+        fclose(f);
+    }
+    if (g_exit_vks.empty()) {
+        add_exit_vk(VK_CONTROL); add_exit_vk(VK_LCONTROL); add_exit_vk(VK_RCONTROL); add_exit_vk(VK_BACK);
+    }
+    std::string names;
+    for (DWORD vk : g_exit_vks) { if (!names.empty()) names += ","; names += std::to_string((unsigned long)vk); }
+    pk_log("[PhoneKit] exit key bindings (%ls): vk=%s", path.c_str(), names.c_str());
+}
+
+static bool is_exit_vk(DWORD vk) {
+    for (DWORD v : g_exit_vks) if (v == vk) return true;
+    return false;
+}
+
+static const char* map_vk_to_event(DWORD vk) {
+    const char* base = map_vk_to_key(vk);
+    if (base) return base;
+    if (is_exit_vk(vk)) return "exit";
+    return nullptr;
 }
 
 static bool any_app_active() {
@@ -390,7 +486,7 @@ static LRESULT CALLBACK kb_proc(int code, WPARAM wp, LPARAM lp) {
             DWORD pid = 0;
             if (fg) GetWindowThreadProcessId(fg, &pid);
             if (pid == GetCurrentProcessId()) {
-                const char* mapped = map_vk_to_key(k->vkCode);
+                const char* mapped = map_vk_to_event(k->vkCode);
                 if (mapped) {
                     if (wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN) {
                         std::lock_guard<std::mutex> lk(g_state_mu);
@@ -627,6 +723,7 @@ extern "C" VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* 
         }
     }
     g_host = host;
+    load_exit_keys_from_bindings();
     if (host && host->subscribe_event) {
         const char* names[] = {"phonekit:open", "phonekit:close"};
         for (const char* n : names) {
