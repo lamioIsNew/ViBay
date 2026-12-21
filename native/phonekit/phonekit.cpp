@@ -372,6 +372,7 @@ static const char* map_vk_to_key(DWORD vk) {
         case VK_RIGHT: return "right";
         case VK_RETURN: return "enter";
         case VK_BACK: return "back";
+        case 'R': return "r"; // app exit key (e.g. viBay closes back to the phone home screen)
         default: return nullptr;
     }
 }

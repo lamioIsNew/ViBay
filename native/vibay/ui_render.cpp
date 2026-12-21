@@ -1582,7 +1582,7 @@ struct VibayRenderer::Impl {
     }
 
     static std::vector<HintItem> home_hints() {
-        return {{"UP/DN", "Move"}, {"L/R", "Switch"}, {"ENTER", "Open"}, {"BKSP", "Close"}};
+        return {{"UP/DN", "Move"}, {"L/R", "Switch"}, {"ENTER", "Open"}, {"R/BKSP", "Close"}};
     }
     static std::vector<HintItem> merchant_hints() {
         return {{"UP/DN", "Move"}, {"L/R", "Tabs"}, {"ENTER", "Details"}, {"BKSP", "Back"}};
