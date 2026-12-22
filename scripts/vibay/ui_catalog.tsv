@@ -233,6 +233,112 @@ V	annihilator	warstock	aircraft	annihilator	helicopters	1650000	annihilator	-	ai
 V	buzzard	warstock	aircraft	Bottcher Buzzard	helicopters	1850000	buzzard	vibay/shots/buzzard.png	air	1	1
 V	lazer	warstock	aircraft	Hauners P-996 LAZER	military	6500000	lazer	vibay/shots/lazer.png	air	1	1
 V	valkyrie	warstock	aircraft	Buckingham Valkyrie	military	2250000	valkyrie	-	air	1	1
+V	wheelchair	pedal_and_metal	bicycles	Wheelchair	bicycles	14500	wheelchair	-	bike	0	1
+V	benson	sunshine_super_autos	work	'97 Interstate Benson	commercial	82000	benson	-	car	0	1
+V	biff	sunshine_super_autos	work	Cartright Biff	commercial	86000	biff	-	car	0	1
+V	mb210	sunshine_super_autos	work	JoBuilt MB2-10	commercial	86000	mb210	-	car	0	1
+V	mule	sunshine_super_autos	work	Maibatsu Mule	commercial	83500	mule	-	car	0	1
+V	phantom3	sunshine_super_autos	work	'81 JoBuilt Phantom Custom	commercial	81000	phantom3	-	car	0	1
+V	stockade	sunshine_super_autos	work	'99 Interstate Stockade	commercial	85000	stockade	-	car	0	1
+V	ambulance	sunshine_super_autos	work	Declasse Ambulance	emergency	71000	ambulance	-	car	0	1
+V	ambulance2	sunshine_super_autos	work	Interstate Ambulance	emergency	69500	ambulance2	-	car	0	1
+V	coastguard	sunshine_super_autos	work	Dingus Garda	emergency	75000	coastguard	-	car	0	1
+V	firetruk2	sunshine_super_autos	work	MTL Pumper	emergency	68500	firetruk2	-	car	0	1
+V	polmav	sunshine_super_autos	work	Buckingham Police Maverick	emergency	70500	polmav	-	car	0	1
+V	digger	sunshine_super_autos	work	B3000 Excavator	industrial	92500	digger	-	car	0	1
+V	rubble	sunshine_super_autos	work	JoBuilt Rubble	industrial	86000	rubble	-	car	0	1
+V	tiptruck	sunshine_super_autos	work	Declasse D7700	industrial	89500	tiptruck	-	car	0	1
+V	bogan	frank_auto	muscle	Bravado Bogan	muscle	59500	bogan	-	car	0	1
+V	buccaneer	frank_auto	muscle	'65 Albany Buccaneer	muscle	57000	buccaneer	-	car	0	1
+V	chino	frank_auto	muscle	'65 Dundreary Chino	muscle	58000	chino	-	car	0	1
+V	devanity	frank_auto	muscle	'59 Albany Devanity	muscle	58500	devanity	-	car	0	1
+V	deviant	frank_auto	muscle	'72 Schyster Deviant	muscle	64500	deviant	-	car	0	1
+V	dominator7	frank_auto	muscle	Vapid Dominator ASP	muscle	63000	dominator7	-	car	0	1
+V	dominator9	frank_auto	muscle	Vapid Dominator GT	muscle	60500	dominator9	-	car	0	1
+V	dominatorclassic	frank_auto	muscle	'65 Vapid Dominator	muscle	59500	dominatorclassic	-	car	0	1
+V	gauntlet5	frank_auto	muscle	'69 Bravado Gauntlet Custom	muscle	58500	gauntlet5	-	car	0	1
+V	hermes	frank_auto	muscle	'50 Albany Hermes	muscle	63500	hermes	-	car	0	1
+V	hustler	frank_auto	muscle	'32 Vapid Hustler	muscle	62000	hustler	-	car	0	1
+V	impaler5	frank_auto	muscle	'95 Declasse Impaler SZ	muscle	60500	impaler5	-	car	0	1
+V	manana	frank_auto	muscle	'77 Albany Manana	muscle	62000	manana	-	car	0	1
+V	phoenix	frank_auto	muscle	'77 Imponte Phoenix	muscle	56500	phoenix	-	car	0	1
+V	picador	frank_auto	muscle	'72 Declasse Picador	muscle	63500	picador	-	car	0	1
+V	ruiner	frank_auto	muscle	'82 Imponte Ruiner	muscle	59500	ruiner	-	car	0	1
+V	slamvan	frank_auto	muscle	'56 Vapid Slamvan	muscle	58500	slamvan	-	car	0	1
+V	stanier55	frank_auto	muscle	'55 Vapid Stanier	muscle	58000	stanier55	-	car	0	1
+V	tulip	frank_auto	muscle	'72 Declasse Tulip	muscle	61500	tulip	-	car	0	1
+V	tulip2	frank_auto	muscle	'78 Declasse Tulip M-100	muscle	58000	tulip2	-	car	0	1
+V	vamos	frank_auto	muscle	'74 Declasse Vamos	muscle	64500	vamos	-	car	0	1
+V	blast	sunshine_super_autos	off_road	Mer-Can Blast	off_road	64500	blast	-	car	0	1
+V	blazer4	sunshine_super_autos	off_road	Nagasaki Street Blazer	off_road	63000	blazer4	-	car	0	1
+V	dominatorbuggy	sunshine_super_autos	off_road	'67 Dominator Buggy	off_road	64500	dominatorbuggy	-	car	0	1
+V	dzy80	sunshine_super_autos	off_road	DZY 80	off_road	65000	dzy80	-	car	0	1
+V	riataclassic	sunshine_super_autos	off_road	'70 Vapid Riata	off_road	66500	riataclassic	-	car	0	1
+V	verus	sunshine_super_autos	off_road	Dinka Verus	off_road	58500	verus	-	car	0	1
+V	wastelander	sunshine_super_autos	off_road	HVY Wastelander	off_road	64000	wastelander	-	car	0	1
+V	bison1800	sunshine_super_autos	pickups_trucks	Bravado Bison 1800	pickups_trucks	54000	bison1800	-	car	0	1
+V	bison3800	sunshine_super_autos	pickups_trucks	Bravado Bison 3800	pickups_trucks	57000	bison3800	-	car	0	1
+V	bison4	sunshine_super_autos	pickups_trucks	'95 Bravado Bison	pickups_trucks	60000	bison4	-	car	0	1
+V	bison900	sunshine_super_autos	pickups_trucks	'95 Bravado Bison 900	pickups_trucks	52000	bison900	-	car	0	1
+V	declasse500	sunshine_super_autos	pickups_trucks	'55 Declasse Bobcat 500	pickups_trucks	55000	declasse500	-	car	0	1
+V	ganado	sunshine_super_autos	pickups_trucks	'70 Vapid Ganado	pickups_trucks	60500	ganado	-	car	0	1
+V	guardiantx2	sunshine_super_autos	pickups_trucks	Vapid Guardian TX2	pickups_trucks	54500	guardiantx2	-	car	0	1
+V	montagnepu	sunshine_super_autos	pickups_trucks	Vapid Montagne Pickup	pickups_trucks	57000	montagnepu	-	car	0	1
+V	reclaimer	sunshine_super_autos	pickups_trucks	Vapid Reclaimer	pickups_trucks	54000	reclaimer	-	car	0	1
+V	reclaimerclassic	sunshine_super_autos	pickups_trucks	'70 Vapid Reclaimer	pickups_trucks	57000	reclaimerclassic	-	car	0	1
+V	arcturus	frank_auto	sedans	'93 Dundreary Arcturus	sedans	36500	arcturus	-	car	0	1
+V	clarion	frank_auto	sedans	Clarion	sedans	39500	clarion	-	car	0	1
+V	meritlx	frank_auto	sedans	'20 Declasse Impaler	sedans	41000	meritlx	-	car	0	1
+V	moocher	frank_auto	sedans	'83 Willard Moocher	sedans	38500	moocher	-	car	0	1
+V	parkland	frank_auto	sedans	'71 Declasse Parkland	sedans	36500	parkland	-	car	0	1
+V	willard	frank_auto	sedans	Transient	sedans	40000	willard	-	car	0	1
+V	airbus	sunshine_super_autos	work	Whiffler Airport Bus	service	42000	airbus	-	car	0	1
+V	bus2	sunshine_super_autos	work	Whiffler Bus	service	47500	bus2	-	car	0	1
+V	coach	sunshine_super_autos	work	Whiffler Dashound	service	42000	coach	-	car	0	1
+V	rentalbus	sunshine_super_autos	work	Brute Rental Bus	service	45500	rentalbus	-	car	0	1
+V	shuttle	sunshine_super_autos	work	Vapid Shuttle	service	49000	shuttle	-	car	0	1
+V	gresleyxt	premium_deluxe_motorsport	suvs	Bravado Gresley XT	suvs	64000	gresleyxt	-	car	0	1
+V	montagne	premium_deluxe_motorsport	suvs	Vapid Montagne	suvs	69000	montagne	-	car	0	1
+V	montagnexl	premium_deluxe_motorsport	suvs	Vapid Montagne XL	suvs	63500	montagnexl	-	car	0	1
+V	patriot3	premium_deluxe_motorsport	suvs	'92 Mammoth Patriot	suvs	67000	patriot3	-	car	0	1
+V	baletrailer	sunshine_super_autos	work	Bale Trailer	trailers	25000	baletrailer	-	car	0	1
+V	freighttrailer	sunshine_super_autos	work	Freight Trailer	trailers	26000	freighttrailer	-	car	0	1
+V	graintrailer	sunshine_super_autos	work	Grain Trailer	trailers	24000	graintrailer	-	car	0	1
+V	quadtrailer	sunshine_super_autos	work	Quad Trailer	trailers	30000	quadtrailer	-	car	0	1
+V	traileradvert	sunshine_super_autos	work	Advert Trailer	trailers	30500	traileradvert	-	car	0	1
+V	trailerbaggage1	sunshine_super_autos	work	Baggage Trailer	trailers	25000	trailerbaggage1	-	car	0	1
+V	trailerbaggage2	sunshine_super_autos	work	Baggage Trailer	trailers	29500	trailerbaggage2	-	car	0	1
+V	trailerboats1	sunshine_super_autos	work	Boat Trailer	trailers	25500	trailerboats1	-	car	0	1
+V	trailerboats2	sunshine_super_autos	work	Boat Trailer	trailers	31500	trailerboats2	-	car	0	1
+V	trailerboats3	sunshine_super_autos	work	Boat Trailer	trailers	27000	trailerboats3	-	car	0	1
+V	trailerboats4	sunshine_super_autos	work	Boat Trailer	trailers	27000	trailerboats4	-	car	0	1
+V	trailerboats5	sunshine_super_autos	work	Boat Trailer	trailers	31500	trailerboats5	-	car	0	1
+V	trailerbox	sunshine_super_autos	work	Trailer	trailers	28000	trailerbox	-	car	0	1
+V	trailercar	sunshine_super_autos	work	Trailer	trailers	30000	trailercar	-	car	0	1
+V	trailerfood	sunshine_super_autos	work	Trailer	trailers	31000	trailerfood	-	car	0	1
+V	trailerfuel	sunshine_super_autos	work	Trailer	trailers	31500	trailerfuel	-	car	0	1
+V	trailergenerator	sunshine_super_autos	work	Trailer	trailers	26500	trailergenerator	-	car	0	1
+V	trailergooseneck	sunshine_super_autos	work	Gooseneck Trailer	trailers	27000	trailergooseneck	-	car	0	1
+V	trailerjetfuel	sunshine_super_autos	work	Trailer	trailers	24000	trailerjetfuel	-	car	0	1
+V	trailerlivestock	sunshine_super_autos	work	Trailer	trailers	26000	trailerlivestock	-	car	0	1
+V	trailermotorbike	sunshine_super_autos	work	Trailer	trailers	30500	trailermotorbike	-	car	0	1
+V	trailers	sunshine_super_autos	work	Trailers	trailers	24000	trailers	-	car	0	1
+V	trailersmall	sunshine_super_autos	work	Trailer	trailers	27500	trailersmall	-	car	0	1
+V	trailersmoker	sunshine_super_autos	work	Trailer	trailers	31000	trailersmoker	-	car	0	1
+V	trailertip	sunshine_super_autos	work	Trailer	trailers	28500	trailertip	-	car	0	1
+V	traileruld1	sunshine_super_autos	work	Trailer	trailers	28000	traileruld1	-	car	0	1
+V	traileruld2	sunshine_super_autos	work	Trailer	trailers	30000	traileruld2	-	car	0	1
+V	trailerwyman	sunshine_super_autos	work	Wyman Trailer	trailers	32000	trailerwyman	-	car	0	1
+V	caddy2	sunshine_super_autos	work	'82 Maibatsu Caddy	utility	50000	caddy2	-	car	0	1
+V	furrowtc2350	sunshine_super_autos	work	Furrow TC 2350	utility	49500	furrowtc2350	-	car	0	1
+V	muckspreader	sunshine_super_autos	work	Mucker	utility	48500	muckspreader	-	car	0	1
+V	ripley	sunshine_super_autos	work	Brute Ripley	utility	50500	ripley	-	car	0	1
+V	sprayer	sunshine_super_autos	work	Sprayer	utility	55500	sprayer	-	car	0	1
+V	spreader	sunshine_super_autos	work	Spreader	utility	52000	spreader	-	car	0	1
+V	boxville	sunshine_super_autos	vans	Brute Boxville	vans	46000	boxville	-	car	0	1
+V	minivan	sunshine_super_autos	vans	Bravado Sojourn	vans	42000	minivan	-	car	0	1
+V	taco	sunshine_super_autos	vans	Brute Taco Van	vans	40500	taco	-	car	0	1
+V	yougaxl	sunshine_super_autos	vans	'79 Bravado Youga XL	vans	47500	yougaxl	-	car	0	1
 W	duke_1922	ammu_nation	pistols	Duke 1922	pistols	1800	0x63701876	120	300	120	1
 W	fairview_kalinga_50	ammu_nation	pistols	Fairview Kalinga .50	pistols	5500	0x29EB8AE0	120	300	120	1
 W	girardi_es18	ammu_nation	pistols	Girardi ES18	pistols	3200	0xB46F4EFE	150	300	150	1
